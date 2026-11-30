@@ -14,6 +14,15 @@ export function getFileName(key: string): string {
     return parts[parts.length - 1] || key;
 }
 
+export function getFileTypeLabel(key: string, isFolder: boolean): string {
+    if (isFolder) return 'Folder';
+    const name = getFileName(key);
+    const dotIndex = name.lastIndexOf('.');
+    if (dotIndex <= 0 || dotIndex === name.length - 1) return 'File';
+    const ext = name.slice(dotIndex + 1).toUpperCase();
+    return ext.length <= 10 ? ext : 'File';
+}
+
 // "photos/2024/trip/" -> "photos/2024/", "photos/" -> ""
 export function getParentPrefix(key: string): string {
     const parts = key.split('/').filter(Boolean);
