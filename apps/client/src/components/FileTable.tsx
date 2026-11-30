@@ -3,7 +3,7 @@ import { FixedSizeList as List } from 'react-window';
 import { MoreHorizontal, Check } from 'lucide-react';
 import type { S3Object, SortField, SortDirection } from '../types';
 import { formatBytes, formatDate } from '../utils/formatters';
-import { getFileName, getFileIcon } from '../utils/fileUtils';
+import { getFileName, getParentPrefix, getFileIcon } from '../utils/fileUtils';
 import { PAGINATION } from '../constants';
 
 interface FileTableProps {
@@ -21,6 +21,8 @@ interface FileTableProps {
     hasMore?: boolean;
     loadingMore?: boolean;
     onLoadMore?: () => void;
+    showPath?: boolean;
+    onNavigateToFolder?: (prefix: string) => void;
 }
 
 interface RowProps {
@@ -32,6 +34,8 @@ interface RowProps {
         onNavigate: (obj: S3Object) => void;
         onContextMenu: (e: React.MouseEvent, obj: S3Object) => void;
         onItemSelect: (index: number, key: string, isCurrentlySelected: boolean) => void;
+        showPath?: boolean;
+        onNavigateToFolder?: (prefix: string) => void;
     };
 }
 
@@ -78,9 +82,10 @@ function SortButton({ field, label, sortField, sortDirection, onSort, className 
 // (e.g. a single checkbox toggle). Memo prevents re-rendering rows whose props
 // haven't actually changed, which matters when hundreds of rows are visible.
 const FileRow = memo(({ index, style, data }: RowProps) => {
-    const { objects, selectedKeys, onNavigate, onContextMenu, onItemSelect } = data;
+    const { objects, selectedKeys, onNavigate, onContextMenu, onItemSelect, showPath, onNavigateToFolder } = data;
     const obj = objects[index];
     const fileName = getFileName(obj.key);
+    const parentPath = showPath ? getParentPrefix(obj.key) : '';
     const isSelected = selectedKeys.has(obj.key);
 
     return (
@@ -109,9 +114,21 @@ const FileRow = memo(({ index, style, data }: RowProps) => {
                 <span className={`file-icon flex-shrink-0 ${obj.isFolder ? 'text-accent-pink' : 'text-foreground-muted'}`} aria-hidden="true">
                     {getFileIcon(obj.key, obj.isFolder)}
                 </span>
-                <span className="file-name truncate text-xs" title={fileName}>
-                    {fileName}
-                </span>
+                <div className="min-w-0 flex-1">
+                    <span className="file-name truncate block text-xs" title={obj.key}>
+                        {fileName}
+                    </span>
+                    {showPath && (
+                        <button
+                            type="button"
+                            onClick={e => { e.stopPropagation(); onNavigateToFolder?.(parentPath); }}
+                            className="text-[11px] text-foreground-muted hover:text-accent-purple truncate block max-w-full text-left transition-colors"
+                            title={parentPath ? `Open folder ${parentPath}` : 'Open bucket root'}
+                        >
+                            {parentPath || '/'}
+                        </button>
+                    )}
+                </div>
             </div>
 
             {/* Size column */}
@@ -148,7 +165,7 @@ const FileRow = memo(({ index, style, data }: RowProps) => {
 FileRow.displayName = 'FileRow';
 
 // Standard table row for non-virtualized rendering
-function StandardRow({ obj, onNavigate, onContextMenu, onItemSelect, isSelected, index, skipAnimations }: {
+function StandardRow({ obj, onNavigate, onContextMenu, onItemSelect, isSelected, index, skipAnimations, showPath, onNavigateToFolder }: {
     obj: S3Object;
     onNavigate: (obj: S3Object) => void;
     onContextMenu: (e: React.MouseEvent, obj: S3Object) => void;
@@ -156,8 +173,11 @@ function StandardRow({ obj, onNavigate, onContextMenu, onItemSelect, isSelected,
     isSelected: boolean;
     index: number;
     skipAnimations: boolean;
+    showPath?: boolean;
+    onNavigateToFolder?: (prefix: string) => void;
 }) {
     const fileName = getFileName(obj.key);
+    const parentPath = showPath ? getParentPrefix(obj.key) : '';
 
     return (
         <tr
@@ -186,11 +206,21 @@ function StandardRow({ obj, onNavigate, onContextMenu, onItemSelect, isSelected,
                         {getFileIcon(obj.key, obj.isFolder)}
                     </span>
                     <div className="min-w-0 flex-1">
-                        <span className="file-name truncate block text-xs max-w-[120px] sm:max-w-none" title={fileName}>
+                        <span className="file-name truncate block text-xs max-w-[120px] sm:max-w-none" title={obj.key}>
                             {fileName.length > 20 && window.innerWidth < 640
                                 ? fileName.slice(0, 18) + '…'
                                 : fileName}
                         </span>
+                        {showPath && (
+                            <button
+                                type="button"
+                                onClick={e => { e.stopPropagation(); onNavigateToFolder?.(parentPath); }}
+                                className="text-[11px] text-foreground-muted hover:text-accent-purple truncate block max-w-[160px] sm:max-w-md text-left transition-colors"
+                                title={parentPath ? `Open folder ${parentPath}` : 'Open bucket root'}
+                            >
+                                {parentPath || '/'}
+                            </button>
+                        )}
                     </div>
                 </div>
             </td>
@@ -224,7 +254,7 @@ function StandardRow({ obj, onNavigate, onContextMenu, onItemSelect, isSelected,
     );
 }
 
-export function FileTable({ objects, loading, selectedKeys, onNavigate, onContextMenu, onSelect, onSelectAll, onSelectRange, sortField, sortDirection, onSort, hasMore, loadingMore, onLoadMore }: FileTableProps) {
+export function FileTable({ objects, loading, selectedKeys, onNavigate, onContextMenu, onSelect, onSelectAll, onSelectRange, sortField, sortDirection, onSort, hasMore, loadingMore, onLoadMore, showPath, onNavigateToFolder }: FileTableProps) {
     const containerRef = useRef<HTMLDivElement>(null);
     const lastClickedIndexRef = useRef<number>(-1);
     // Track shift state via global keydown/keyup instead of reading e.shiftKey in
@@ -331,10 +361,10 @@ export function FileTable({ objects, loading, selectedKeys, onNavigate, onContex
                     <List
                         height={getHeight()}
                         itemCount={objects.length}
-                        itemSize={PAGINATION.ROW_HEIGHT}
+                        itemSize={showPath ? PAGINATION.ROW_HEIGHT + 16 : PAGINATION.ROW_HEIGHT}
                         width="100%"
                         overscanCount={PAGINATION.OVERSCAN_COUNT}
-                        itemData={{ objects, selectedKeys, onNavigate, onContextMenu, onItemSelect: handleItemSelect }}
+                        itemData={{ objects, selectedKeys, onNavigate, onContextMenu, onItemSelect: handleItemSelect, showPath, onNavigateToFolder }}
                         onItemsRendered={({ visibleStopIndex }) => {
                             if (hasMore && !loadingMore && onLoadMore && visibleStopIndex >= objects.length - 20) {
                                 onLoadMore();
@@ -399,6 +429,8 @@ export function FileTable({ objects, loading, selectedKeys, onNavigate, onContex
                             isSelected={selectedKeys.has(obj.key)}
                             index={i}
                             skipAnimations={skipAnimations}
+                            showPath={showPath}
+                            onNavigateToFolder={onNavigateToFolder}
                         />
                     ))}
                 </tbody>

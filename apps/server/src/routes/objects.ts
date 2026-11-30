@@ -49,17 +49,21 @@ router.get('/:bucket/search', async (req: Request, res: Response) => {
   try {
     const { bucket } = req.params;
     const query = (req.query.q as string || '').trim();
+    const prefix = (req.query.prefix as string) || '';
 
     if (!isValidBucketName(bucket)) {
       return res.status(400).json({ error: 'Invalid bucket name' });
     }
     assertBucketAllowed(bucket);
+    if (prefix && prefix.includes('../')) {
+      return res.status(400).json({ error: 'Invalid prefix' });
+    }
     if (!query || query.length < 2) {
-      return res.json({ results: [] });
+      return res.json({ results: [], truncated: false });
     }
 
-    const results = await s3.searchObjects(bucket, query);
-    res.json({ results });
+    const { results, truncated } = await s3.searchObjects(bucket, query, prefix);
+    res.json({ results, truncated });
   } catch (error: any) {
     console.error('Error searching objects:', error);
     const { message, s3Code, status } = getS3ErrorDetails(error);
