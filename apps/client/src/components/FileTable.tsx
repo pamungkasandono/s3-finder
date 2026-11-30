@@ -1,9 +1,9 @@
 import { useRef, useCallback, useEffect, memo } from 'react';
 import { FixedSizeList as List } from 'react-window';
-import { MoreHorizontal, Check } from 'lucide-react';
+import { MoreHorizontal, Check, ArrowUp, ArrowDown } from 'lucide-react';
 import type { S3Object, SortField, SortDirection } from '../types';
 import { formatBytes, formatDate } from '../utils/formatters';
-import { getFileName, getFileIcon } from '../utils/fileUtils';
+import { getFileName, getFileTypeLabel, getFileIcon } from '../utils/fileUtils';
 import { PAGINATION } from '../constants';
 
 interface FileTableProps {
@@ -63,13 +63,15 @@ function SortButton({ field, label, sortField, sortDirection, onSort, className 
     className?: string;
 }) {
     const isActive = sortField === field;
+    const SortIcon = sortDirection === 'asc' ? ArrowUp : ArrowDown;
     return (
         <button
             onClick={() => onSort(field)}
-            className={`flex items-center gap-0.5 cursor-pointer hover:text-foreground transition-colors select-none ${isActive ? 'text-foreground' : ''} ${className || ''}`}
+            className={`flex items-center gap-1 cursor-pointer hover:text-foreground transition-colors select-none ${isActive ? 'text-foreground' : ''} ${className || ''}`}
             aria-label={`Sort by ${label} ${isActive ? (sortDirection === 'asc' ? 'descending' : 'ascending') : 'ascending'}`}
         >
             {label}
+            {isActive && <SortIcon className="w-3 h-3 flex-shrink-0" aria-hidden="true" />}
         </button>
     );
 }
@@ -109,9 +111,14 @@ const FileRow = memo(({ index, style, data }: RowProps) => {
                 <span className={`file-icon flex-shrink-0 ${obj.isFolder ? 'text-accent-pink' : 'text-foreground-muted'}`} aria-hidden="true">
                     {getFileIcon(obj.key, obj.isFolder)}
                 </span>
-                <span className="file-name truncate text-xs" title={fileName}>
+                <span className="file-name truncate text-xs" title={obj.key}>
                     {fileName}
                 </span>
+            </div>
+
+            {/* Type column */}
+            <div className="w-[76px] hidden lg:flex items-center justify-center text-foreground-muted text-[11px] px-2">
+                <span className="truncate">{getFileTypeLabel(obj.key, obj.isFolder)}</span>
             </div>
 
             {/* Size column */}
@@ -120,7 +127,11 @@ const FileRow = memo(({ index, style, data }: RowProps) => {
             </div>
 
             {/* Modified column */}
-            <div className="w-[88px] hidden md:flex items-center justify-center text-foreground-muted text-xs px-2" style={{ fontVariantNumeric: 'tabular-nums' }}>
+            <div
+                className="w-[88px] hidden md:flex items-center justify-center text-foreground-muted text-xs px-2"
+                style={{ fontVariantNumeric: 'tabular-nums' }}
+                title={!obj.isFolder && obj.lastModified ? new Date(obj.lastModified).toLocaleString() : undefined}
+            >
                 {obj.isFolder ? '—' : obj.lastModified ? <time dateTime={obj.lastModified}>{formatDate(obj.lastModified)}</time> : '—'}
             </div>
 
@@ -186,7 +197,7 @@ function StandardRow({ obj, onNavigate, onContextMenu, onItemSelect, isSelected,
                         {getFileIcon(obj.key, obj.isFolder)}
                     </span>
                     <div className="min-w-0 flex-1">
-                        <span className="file-name truncate block text-xs max-w-[120px] sm:max-w-none" title={fileName}>
+                        <span className="file-name truncate block text-xs max-w-[120px] sm:max-w-none" title={obj.key}>
                             {fileName.length > 20 && window.innerWidth < 640
                                 ? fileName.slice(0, 18) + '…'
                                 : fileName}
@@ -195,11 +206,19 @@ function StandardRow({ obj, onNavigate, onContextMenu, onItemSelect, isSelected,
                 </div>
             </td>
 
+            <td className="text-foreground-muted text-[11px] hidden lg:table-cell !text-center !px-2 whitespace-nowrap">
+                {getFileTypeLabel(obj.key, obj.isFolder)}
+            </td>
+
             <td className="text-foreground-muted text-xs hidden sm:table-cell !text-center !px-2 whitespace-nowrap" style={{ fontVariantNumeric: 'tabular-nums' }}>
                 {obj.isFolder ? '—' : formatBytes(obj.size)}
             </td>
 
-            <td className="text-foreground-muted text-xs hidden md:table-cell !text-center !px-2 whitespace-nowrap" style={{ fontVariantNumeric: 'tabular-nums' }}>
+            <td
+                className="text-foreground-muted text-xs hidden md:table-cell !text-center !px-2 whitespace-nowrap"
+                style={{ fontVariantNumeric: 'tabular-nums' }}
+                title={!obj.isFolder && obj.lastModified ? new Date(obj.lastModified).toLocaleString() : undefined}
+            >
                 {obj.isFolder ? '—' : obj.lastModified ? <time dateTime={obj.lastModified}>{formatDate(obj.lastModified)}</time> : '—'}
             </td>
 
@@ -317,6 +336,9 @@ export function FileTable({ objects, loading, selectedKeys, onNavigate, onContex
                     <div className="flex-1 px-2 sm:px-3 py-2">
                         <SortButton field="name" label="Name" {...sortProps} />
                     </div>
+                    <div className="w-[76px] hidden lg:flex justify-center px-2 py-2">
+                        Type
+                    </div>
                     <div className="w-[72px] hidden sm:flex justify-center px-2 py-2">
                         <SortButton field="size" label="Size" {...sortProps} />
                     </div>
@@ -378,6 +400,9 @@ export function FileTable({ objects, loading, selectedKeys, onNavigate, onContex
                         </th>
                         <th scope="col">
                             <SortButton field="name" label="Name" {...sortProps} />
+                        </th>
+                        <th scope="col" className="w-[76px] hidden lg:table-cell !text-center !px-2">
+                            Type
                         </th>
                         <th scope="col" className="w-[72px] hidden sm:table-cell !text-center !px-2">
                             <SortButton field="size" label="Size" {...sortProps} className="justify-center w-full" />
