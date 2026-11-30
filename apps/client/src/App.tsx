@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useRef, useMemo, lazy, Suspense } from 'react';
 import { useDropzone } from 'react-dropzone';
-import { Folder, Database, Download, FolderArchive, Edit3, Trash2, Eye } from 'lucide-react';
+import { Folder, FolderOpen, Database, Download, FolderArchive, Edit3, Trash2, Eye, X } from 'lucide-react';
 import * as api from './api';
 import type { Bucket, S3Object, ToastState, ContextMenuState, SortField, SortDirection } from './types';
 import { getFileName, getParentPrefix, isPreviewable, triggerDownload } from './utils/fileUtils';
@@ -81,8 +81,10 @@ export default function App() {
   // Selection state for batch operations
   const [selectedKeys, setSelectedKeys] = useState<Set<string>>(new Set());
 
-  // Search state — when a bucket is selected, search finds files inside it
+  // Search state — when a bucket is selected, search finds files inside it (or current folder)
   const [searchResults, setSearchResults] = useState<S3Object[] | null>(null);
+  const [searchTruncated, setSearchTruncated] = useState(false);
+  const [searchScope, setSearchScope] = useState<'folder' | 'bucket'>('folder');
   const [searching, setSearching] = useState(false);
 
   // Sort state
@@ -253,20 +255,34 @@ export default function App() {
   }, [selectedBucket, currentPath, authenticated, loadObjects]);
 
   // When search query changes with a bucket selected, search inside that bucket.
+  const activeSearchPrefix = searchScope === 'folder' ? currentPath : '';
+
   // Clears results when query is emptied so the normal folder view returns.
   useEffect(() => {
-    if (!selectedBucket || !searchQuery.trim() || searchQuery.trim().length < 2) {
+    const trimmed = searchQuery.trim();
+    if (!selectedBucket || trimmed.length < 2) {
       setSearchResults(null);
+      setSearchTruncated(false);
       setSearching(false);
       return;
     }
     let cancelled = false;
     setSearching(true);
-    api.searchObjects(selectedBucket, searchQuery.trim())
-      .then(results => { if (!cancelled) { setSearchResults(results); setSearching(false); } })
-      .catch(err => { if (!cancelled && err.code !== 'CANCELLED') { setSearchResults(null); setSearching(false); } });
+    api.searchObjects(selectedBucket, trimmed, activeSearchPrefix || undefined)
+      .then(({ results, truncated }) => {
+        if (cancelled) return;
+        setSearchResults(results);
+        setSearchTruncated(truncated);
+        setSearching(false);
+      })
+      .catch(err => {
+        if (cancelled || err.code === 'CANCELLED') return;
+        setSearchResults(null);
+        setSearchTruncated(false);
+        setSearching(false);
+      });
     return () => { cancelled = true; };
-  }, [selectedBucket, searchQuery]);
+  }, [selectedBucket, searchQuery, activeSearchPrefix]);
 
   useEffect(() => {
     navigationStateRef.current = { bucket: selectedBucket, path: currentPath };
@@ -757,6 +773,13 @@ export default function App() {
 
   const breadcrumbs = useMemo(() => currentPath.split('/').filter(Boolean), [currentPath]);
 
+  const handleNavigateToFolder = useCallback((folderPath: string) => {
+    setSearchQuery('');
+    setSearchResults(null);
+    setSearchTruncated(false);
+    setCurrentPath(folderPath);
+  }, []);
+
   // When search is active, show search results instead of the current folder
   const sourceObjects = searchResults ?? objects;
 
@@ -871,6 +894,43 @@ export default function App() {
         <DropOverlay isDragActive={isDragActive} />
 
         <div className="flex-1 overflow-y-auto">
+          {selectedBucket && searchResults !== null && !searching && (
+            <div className="flex flex-wrap items-center justify-between gap-2 px-3 sm:px-4 py-2 border-b border-border bg-background-secondary/40 text-xs">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="text-foreground-secondary">
+                  {displayObjects.length}{searchTruncated ? '+' : ''} {displayObjects.length === 1 ? 'result' : 'results'}
+                  {searchTruncated && <span className="text-foreground-muted"> (showing first {displayObjects.length})</span>}
+                </span>
+                {currentPath && (
+                  <div className="inline-flex items-center rounded-md border border-border bg-background p-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setSearchScope('folder')}
+                      className={`px-2 py-0.5 rounded text-[11px] transition-colors ${searchScope === 'folder' ? 'bg-accent-purple text-white' : 'text-foreground-muted hover:text-foreground'}`}
+                      title={`Search inside /${currentPath}`}
+                    >
+                      This folder
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSearchScope('bucket')}
+                      className={`px-2 py-0.5 rounded text-[11px] transition-colors ${searchScope === 'bucket' ? 'bg-accent-purple text-white' : 'text-foreground-muted hover:text-foreground'}`}
+                    >
+                      Entire bucket
+                    </button>
+                  </div>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                className="inline-flex items-center gap-1 text-foreground-muted hover:text-foreground transition-colors"
+              >
+                <X className="w-3.5 h-3.5" aria-hidden="true" />
+                Clear
+              </button>
+            </div>
+          )}
           {!activeConnection ? (
             <EmptyState
               icon={Database}
@@ -909,6 +969,8 @@ export default function App() {
               hasMore={hasMore}
               loadingMore={loadingMore}
               onLoadMore={loadMore}
+              showPath={searchResults !== null}
+              onNavigateToFolder={handleNavigateToFolder}
             />
           )}
         </div>
@@ -928,6 +990,13 @@ export default function App() {
 
       {contextMenu && (
         <ContextMenu x={contextMenu.x} y={contextMenu.y} onClose={() => setContextMenu(null)}>
+          {searchResults !== null && (
+            <ContextMenuItem
+              icon={FolderOpen}
+              label="Open containing folder"
+              onClick={() => { handleNavigateToFolder(getParentPrefix(contextMenu.object.key)); setContextMenu(null); }}
+            />
+          )}
           {!contextMenu.object.isFolder && isPreviewable(contextMenu.object.key) && (
             <ContextMenuItem
               icon={Eye}

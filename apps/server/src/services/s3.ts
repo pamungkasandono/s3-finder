@@ -496,24 +496,27 @@ export async function createFolder(bucket: string, path: string): Promise<void> 
   await client.send(command);
 }
 
-// Recursive search across all objects in a bucket. S3 has no native substring
-// search, so we list everything without a delimiter and match filenames manually.
+// Recursive search across objects in a bucket (optionally scoped to a folder prefix).
+// S3 has no native substring search, so we list without a delimiter and match filenames manually.
 // Capped at maxResults matches or maxScanned total objects to avoid runaway requests.
 export async function searchObjects(
   bucket: string,
   query: string,
+  prefix: string = '',
   maxResults: number = 50,
   maxScanned: number = 10000
-): Promise<ObjectInfo[]> {
+): Promise<{ results: ObjectInfo[]; truncated: boolean }> {
   const client = getS3Client();
   const lowerQuery = query.toLowerCase();
   const results: ObjectInfo[] = [];
   let scanned = 0;
+  let truncated = false;
   let continuationToken: string | undefined;
 
   do {
     const command = new ListObjectsV2Command({
       Bucket: bucket,
+      ...(prefix && { Prefix: prefix }),
       // No Delimiter — list recursively across all "folders"
       ...(continuationToken && { ContinuationToken: continuationToken }),
       MaxKeys: 1000,
@@ -523,25 +526,32 @@ export async function searchObjects(
     for (const obj of response.Contents || []) {
       scanned++;
       const key = obj.Key || '';
-      if (!key) continue;
+      if (!key || key === prefix) continue;
 
       // Match on the filename part (last segment), not the full path
       const name = key.split('/').filter(Boolean).pop() || '';
-      if (name.toLowerCase().includes(lowerQuery)) {
-        results.push({
-          key,
-          size: obj.Size || 0,
-          lastModified: obj.LastModified,
-          isFolder: key.endsWith('/'),
-        });
-        if (results.length >= maxResults) break;
+      if (!name.toLowerCase().includes(lowerQuery)) continue;
+
+      if (results.length >= maxResults) {
+        truncated = true;
+        break;
       }
+
+      results.push({
+        key,
+        size: obj.Size || 0,
+        lastModified: obj.LastModified,
+        isFolder: key.endsWith('/'),
+      });
     }
 
     continuationToken = response.NextContinuationToken;
-  } while (continuationToken && results.length < maxResults && scanned < maxScanned);
+    if (truncated) break;
+  } while (continuationToken && scanned < maxScanned);
 
-  return results;
+  if (continuationToken) truncated = true;
+
+  return { results, truncated };
 }
 
 export async function getObjectMetadata(bucket: string, key: string): Promise<ObjectMetadata> {

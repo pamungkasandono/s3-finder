@@ -302,15 +302,17 @@ export async function listObjects(
 
 export async function searchObjects(
   bucket: string,
-  query: string
-): Promise<S3Object[]> {
+  query: string,
+  prefix?: string
+): Promise<{ results: S3Object[]; truncated: boolean }> {
   const params = new URLSearchParams({ q: query });
+  if (prefix) params.set('prefix', prefix);
   const res = await fetchWithTimeout(`${API_BASE}/objects/${encodeURIComponent(bucket)}/search?${params}`, {
     requestKey: 'searchObjects',
     timeout: API_TIMEOUTS.DEFAULT,
   });
-  const data = await handleResponse<{ results: S3Object[] }>(res);
-  return data.results;
+  const data = await handleResponse<{ results: S3Object[]; truncated?: boolean }>(res);
+  return { results: data.results, truncated: Boolean(data.truncated) };
 }
 
 export function getProxyUrl(bucket: string, key: string): string {
