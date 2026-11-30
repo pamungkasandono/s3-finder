@@ -28,7 +28,7 @@ const ConnectionManager = lazy(() => import('./components/ConnectionManager').th
 const WelcomeMessage = lazy(() => import('./components/WelcomeMessage').then(m => ({ default: m.WelcomeMessage })));
 const FilePreviewModal = lazy(() => import('./components/FilePreviewModal').then(m => ({ default: m.FilePreviewModal })));
 import { BatchActionsBar } from './components/BatchActionsBar';
-import { STORAGE_KEYS } from './constants';
+import { STORAGE_KEYS, PAGINATION } from './constants';
 import type { Connection } from './api';
 
 export default function App() {
@@ -65,8 +65,11 @@ export default function App() {
 
   // Pagination state
   const nextTokenRef = useRef<string | undefined>();
+  const cancelLoadAllRef = useRef(false);
   const [hasMore, setHasMore] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [loadingAll, setLoadingAll] = useState(false);
+  const [loadAllLimitReached, setLoadAllLimitReached] = useState(false);
 
   // Modal state
   const [showNewBucket, setShowNewBucket] = useState(false);
@@ -214,6 +217,9 @@ export default function App() {
 
   const loadObjects = useCallback(async () => {
     if (!selectedBucket) return;
+    cancelLoadAllRef.current = true;
+    setLoadingAll(false);
+    setLoadAllLimitReached(false);
     try {
       setLoading(true);
       setError(null);
@@ -232,7 +238,7 @@ export default function App() {
   }, [selectedBucket, currentPath]);
 
   const loadMore = useCallback(async () => {
-    if (!selectedBucket || !nextTokenRef.current || loadingMore) return;
+    if (!selectedBucket || !nextTokenRef.current || loadingMore || loadingAll) return;
     try {
       setLoadingMore(true);
       const result = await api.listObjects(selectedBucket, currentPath, 200, nextTokenRef.current);
@@ -246,7 +252,51 @@ export default function App() {
     } finally {
       setLoadingMore(false);
     }
-  }, [selectedBucket, currentPath, loadingMore]);
+  }, [selectedBucket, currentPath, loadingMore, loadingAll]);
+
+  const stopLoadAll = useCallback(() => {
+    cancelLoadAllRef.current = true;
+    api.cancelRequest('listObjects');
+  }, []);
+
+  // Load remaining pages (up to MAX_LOAD_ALL_OBJECTS) so client-side sorting covers the whole folder.
+  const loadAllObjects = useCallback(async () => {
+    if (!selectedBucket || !nextTokenRef.current || loadingAll || loadingMore) return;
+    cancelLoadAllRef.current = false;
+    setLoadingAll(true);
+    setLoadAllLimitReached(false);
+
+    let totalLoaded = objects.length;
+    try {
+      while (
+        nextTokenRef.current &&
+        totalLoaded < PAGINATION.MAX_LOAD_ALL_OBJECTS &&
+        !cancelLoadAllRef.current
+      ) {
+        const remaining = PAGINATION.MAX_LOAD_ALL_OBJECTS - totalLoaded;
+        const pageSize = Math.min(PAGINATION.OBJECTS_PER_PAGE, remaining);
+        const result = await api.listObjects(selectedBucket, currentPath, pageSize, nextTokenRef.current);
+        if (cancelLoadAllRef.current) break;
+
+        totalLoaded += result.objects.length;
+        setObjects(prev => [...prev, ...result.objects]);
+        nextTokenRef.current = result.nextContinuationToken;
+        setHasMore(result.isTruncated);
+
+        if (!result.isTruncated || result.objects.length === 0) break;
+      }
+
+      if (!cancelLoadAllRef.current && nextTokenRef.current && totalLoaded >= PAGINATION.MAX_LOAD_ALL_OBJECTS) {
+        setLoadAllLimitReached(true);
+      }
+    } catch (err: any) {
+      if (err.code !== 'CANCELLED') {
+        setError(err.message);
+      }
+    } finally {
+      setLoadingAll(false);
+    }
+  }, [selectedBucket, currentPath, loadingAll, loadingMore, objects.length]);
 
   useEffect(() => {
     if (selectedBucket && authenticated) loadObjects();
@@ -769,7 +819,7 @@ export default function App() {
 
       switch (sortField) {
         case 'name':
-          return multiplier * getFileName(a.key).localeCompare(getFileName(b.key));
+          return multiplier * getFileName(a.key).localeCompare(getFileName(b.key), undefined, { numeric: true, sensitivity: 'base' });
         case 'size':
           return multiplier * (a.size - b.size);
         case 'lastModified': {
@@ -782,6 +832,14 @@ export default function App() {
       }
     });
   }, [sourceObjects, sortField, sortDirection]);
+
+  const isNonDefaultSort = sortField !== 'name' || sortDirection !== 'asc';
+  const showPartialSortBanner = Boolean(
+    selectedBucket &&
+    searchResults === null &&
+    !loading &&
+    ((hasMore && isNonDefaultSort) || loadingAll || (loadAllLimitReached && hasMore))
+  );
 
   // Ref mirrors the latest displayObjects so event callbacks (like handleSelectAll)
   // always see current data without needing displayObjects in their dependency arrays,
@@ -871,6 +929,34 @@ export default function App() {
         <DropOverlay isDragActive={isDragActive} />
 
         <div className="flex-1 overflow-y-auto">
+          {showPartialSortBanner && (
+            <div className="flex flex-wrap items-center justify-between gap-2 px-3 sm:px-4 py-2 border-b border-border bg-background-secondary/40 text-xs">
+              <span className="text-foreground-secondary">
+                {loadingAll
+                  ? `Loading remaining items… (${objects.length.toLocaleString()} loaded)`
+                  : loadAllLimitReached
+                    ? `Sorted within first ${objects.length.toLocaleString()} loaded items (limit reached).`
+                    : `Sorted within ${objects.length.toLocaleString()} loaded items — more files in this folder aren't loaded yet.`}
+              </span>
+              {loadingAll ? (
+                <button
+                  type="button"
+                  onClick={stopLoadAll}
+                  className="text-accent-red hover:underline font-medium"
+                >
+                  Stop
+                </button>
+              ) : !loadAllLimitReached && (
+                <button
+                  type="button"
+                  onClick={loadAllObjects}
+                  className="text-accent-purple hover:underline font-medium"
+                >
+                  Load all
+                </button>
+              )}
+            </div>
+          )}
           {!activeConnection ? (
             <EmptyState
               icon={Database}
