@@ -313,6 +313,22 @@ export async function searchObjects(
   return data.results;
 }
 
+export interface ObjectMetadata {
+  contentType?: string;
+  contentLength?: number;
+  lastModified?: string;
+  metadata?: Record<string, string>;
+}
+
+export async function getObjectMetadata(bucket: string, key: string): Promise<ObjectMetadata> {
+  const params = new URLSearchParams({ key });
+  const res = await fetchWithTimeout(`${API_BASE}/objects/${encodeURIComponent(bucket)}/metadata?${params}`, {
+    requestKey: 'getObjectMetadata',
+    timeout: API_TIMEOUTS.DEFAULT,
+  });
+  return handleResponse<ObjectMetadata>(res);
+}
+
 export function getProxyUrl(bucket: string, key: string): string {
   const params = new URLSearchParams({ key });
   return `${API_BASE}/objects/${encodeURIComponent(bucket)}/proxy?${params}`;

@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useRef, useMemo, lazy, Suspense } from 'react';
 import { useDropzone } from 'react-dropzone';
-import { Folder, Database, Download, FolderArchive, Edit3, Trash2, Eye } from 'lucide-react';
+import { Folder, Database, Download, FolderArchive, Edit3, Trash2, Eye, Info } from 'lucide-react';
 import * as api from './api';
 import type { Bucket, S3Object, ToastState, ContextMenuState, SortField, SortDirection } from './types';
 import { getFileName, getParentPrefix, isPreviewable, triggerDownload } from './utils/fileUtils';
@@ -27,6 +27,7 @@ const SetupPage = lazy(() => import('./components/SetupPage').then(m => ({ defau
 const ConnectionManager = lazy(() => import('./components/ConnectionManager').then(m => ({ default: m.ConnectionManager })));
 const WelcomeMessage = lazy(() => import('./components/WelcomeMessage').then(m => ({ default: m.WelcomeMessage })));
 const FilePreviewModal = lazy(() => import('./components/FilePreviewModal').then(m => ({ default: m.FilePreviewModal })));
+const FileDetailsModal = lazy(() => import('./components/modals/FileDetailsModal').then(m => ({ default: m.FileDetailsModal })));
 import { BatchActionsBar } from './components/BatchActionsBar';
 import { STORAGE_KEYS } from './constants';
 import type { Connection } from './api';
@@ -91,6 +92,7 @@ export default function App() {
 
   // Preview state
   const [previewObject, setPreviewObject] = useState<S3Object | null>(null);
+  const [detailsObject, setDetailsObject] = useState<S3Object | null>(null);
   const [batchPreviewObjects, setBatchPreviewObjects] = useState<S3Object[]>([]);
   const [batchPreviewStartIndex, setBatchPreviewStartIndex] = useState(0);
 
@@ -950,6 +952,11 @@ export default function App() {
             />
           )}
           <ContextMenuItem
+            icon={Info}
+            label="Details"
+            onClick={() => { setDetailsObject(contextMenu.object); setContextMenu(null); }}
+          />
+          <ContextMenuItem
             icon={Edit3}
             label="Rename"
             onClick={() => { setShowRename(contextMenu.object); setNewName(getFileName(contextMenu.object.key)); setContextMenu(null); }}
@@ -964,6 +971,12 @@ export default function App() {
       )}
 
       <Suspense fallback={null}>
+        <FileDetailsModal
+          bucket={selectedBucket || ''}
+          object={detailsObject}
+          onClose={() => setDetailsObject(null)}
+        />
+
         <CreateBucketModal
           isOpen={showNewBucket}
           value={newName}
