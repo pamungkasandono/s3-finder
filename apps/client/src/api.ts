@@ -316,6 +316,25 @@ export async function searchObjects(
   return { results: data.results, truncated: Boolean(data.truncated) };
 }
 
+export interface FolderCount {
+  files: number;
+  folders: number;
+  total: number;
+  truncated: boolean;
+}
+
+export async function countObjects(bucket: string, prefix?: string): Promise<FolderCount> {
+  const params = new URLSearchParams();
+  if (prefix) params.set('prefix', prefix);
+  const query = params.toString();
+  const url = `${API_BASE}/objects/${encodeURIComponent(bucket)}/count${query ? `?${query}` : ''}`;
+  const res = await fetchWithTimeout(url, {
+    requestKey: 'countObjects',
+    timeout: API_TIMEOUTS.DELETE_FOLDER,
+  });
+  return handleResponse<FolderCount>(res);
+}
+
 export interface ObjectMetadata {
   contentType?: string;
   contentLength?: number;

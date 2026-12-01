@@ -77,6 +77,30 @@ router.get('/:bucket/search', async (req: Request, res: Response) => {
   }
 });
 
+// Count direct files and subfolders in a folder (on-demand for paginated folders).
+// Must be defined before the /:bucket catch-all so Express matches it first.
+router.get('/:bucket/count', async (req: Request, res: Response) => {
+  try {
+    const { bucket } = req.params;
+    const prefix = (req.query.prefix as string) || '';
+
+    if (!isValidBucketName(bucket)) {
+      return res.status(400).json({ error: 'Invalid bucket name' });
+    }
+    assertBucketAllowed(bucket);
+    if (prefix && prefix.includes('../')) {
+      return res.status(400).json({ error: 'Invalid prefix' });
+    }
+
+    const result = await s3.countObjects(bucket, prefix);
+    res.json(result);
+  } catch (error: any) {
+    console.error('Error counting objects:', error);
+    const { message, s3Code, status } = getS3ErrorDetails(error);
+    res.status(status).json({ error: message, s3Code });
+  }
+});
+
 router.get('/:bucket', async (req: Request, res: Response) => {
   try {
     const { bucket } = req.params;

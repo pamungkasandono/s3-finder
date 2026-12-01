@@ -555,6 +555,39 @@ export async function searchObjects(
   return { results, truncated };
 }
 
+// Count direct files and subfolders under a prefix without returning full key payloads.
+// Capped at maxScanned entries to avoid runaway LIST requests on massive folders.
+export async function countObjects(
+  bucket: string,
+  prefix: string = '',
+  maxScanned: number = 50000
+): Promise<{ files: number; folders: number; total: number; truncated: boolean }> {
+  const client = getS3Client();
+  let files = 0;
+  let folders = 0;
+  let continuationToken: string | undefined;
+
+  do {
+    const command = new ListObjectsV2Command({
+      Bucket: bucket,
+      Prefix: prefix,
+      Delimiter: '/',
+      MaxKeys: 1000,
+      ...(continuationToken && { ContinuationToken: continuationToken }),
+    });
+    const response = await client.send(command);
+
+    for (const obj of response.Contents || []) {
+      if (obj.Key && obj.Key !== prefix) files++;
+    }
+    folders += (response.CommonPrefixes || []).length;
+    continuationToken = response.NextContinuationToken;
+  } while (continuationToken && files + folders < maxScanned);
+
+  const total = files + folders;
+  return { files, folders, total, truncated: Boolean(continuationToken) };
+}
+
 export async function getObjectMetadata(bucket: string, key: string): Promise<ObjectMetadata> {
   const client = getS3Client();
   const command = new HeadObjectCommand({ Bucket: bucket, Key: key });
