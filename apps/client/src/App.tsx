@@ -29,7 +29,7 @@ const WelcomeMessage = lazy(() => import('./components/WelcomeMessage').then(m =
 const FilePreviewModal = lazy(() => import('./components/FilePreviewModal').then(m => ({ default: m.FilePreviewModal })));
 import { BatchActionsBar } from './components/BatchActionsBar';
 import { STORAGE_KEYS } from './constants';
-import type { Connection } from './api';
+import type { Connection, FolderCount } from './api';
 
 export default function App() {
   // Auth state
@@ -67,6 +67,8 @@ export default function App() {
   const nextTokenRef = useRef<string | undefined>();
   const [hasMore, setHasMore] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [folderCount, setFolderCount] = useState<FolderCount | null>(null);
+  const [countingFolder, setCountingFolder] = useState(false);
 
   // Modal state
   const [showNewBucket, setShowNewBucket] = useState(false);
@@ -214,6 +216,9 @@ export default function App() {
 
   const loadObjects = useCallback(async () => {
     if (!selectedBucket) return;
+    api.cancelRequest('countObjects');
+    setFolderCount(null);
+    setCountingFolder(false);
     try {
       setLoading(true);
       setError(null);
@@ -230,6 +235,21 @@ export default function App() {
       setLoading(false);
     }
   }, [selectedBucket, currentPath]);
+
+  const handleCountFolder = useCallback(async () => {
+    if (!selectedBucket || countingFolder) return;
+    try {
+      setCountingFolder(true);
+      const count = await api.countObjects(selectedBucket, currentPath);
+      setFolderCount(count);
+    } catch (err: any) {
+      if (err.code !== 'CANCELLED') {
+        showToastMsg(err.message || 'Failed to count items', 'error');
+      }
+    } finally {
+      setCountingFolder(false);
+    }
+  }, [selectedBucket, currentPath, countingFolder]);
 
   const loadMore = useCallback(async () => {
     if (!selectedBucket || !nextTokenRef.current || loadingMore) return;
@@ -783,6 +803,14 @@ export default function App() {
     });
   }, [sourceObjects, sortField, sortDirection]);
 
+  const loadedCounts = useMemo(() => {
+    let folders = 0;
+    for (const obj of objects) {
+      if (obj.isFolder) folders++;
+    }
+    return { folders, files: objects.length - folders, total: objects.length };
+  }, [objects]);
+
   // Ref mirrors the latest displayObjects so event callbacks (like handleSelectAll)
   // always see current data without needing displayObjects in their dependency arrays,
   // which would re-create the callbacks on every render and break memoization downstream.
@@ -912,6 +940,34 @@ export default function App() {
             />
           )}
         </div>
+        {selectedBucket && searchResults === null && !loading && (
+          <div className="flex items-center justify-between gap-2 px-3 sm:px-4 py-1.5 border-t border-border bg-background-secondary/40 text-xs text-foreground-muted flex-shrink-0">
+            {!hasMore ? (
+              <span style={{ fontVariantNumeric: 'tabular-nums' }}>
+                {loadedCounts.total.toLocaleString()} {loadedCounts.total === 1 ? 'item' : 'items'}
+                {loadedCounts.total > 0 && ` (${loadedCounts.folders.toLocaleString()} ${loadedCounts.folders === 1 ? 'folder' : 'folders'}, ${loadedCounts.files.toLocaleString()} ${loadedCounts.files === 1 ? 'file' : 'files'})`}
+              </span>
+            ) : folderCount ? (
+              <span style={{ fontVariantNumeric: 'tabular-nums' }}>
+                {folderCount.total.toLocaleString()}{folderCount.truncated ? '+' : ''} items ({folderCount.folders.toLocaleString()} {folderCount.folders === 1 ? 'folder' : 'folders'}, {folderCount.files.toLocaleString()} {folderCount.files === 1 ? 'file' : 'files'}) · {objects.length.toLocaleString()} loaded
+              </span>
+            ) : (
+              <div className="flex items-center gap-2">
+                <span style={{ fontVariantNumeric: 'tabular-nums' }}>
+                  {objects.length.toLocaleString()}+ items loaded
+                </span>
+                <button
+                  type="button"
+                  onClick={handleCountFolder}
+                  disabled={countingFolder}
+                  className="text-accent-purple hover:underline disabled:opacity-50 font-medium"
+                >
+                  {countingFolder ? 'Counting…' : 'Count'}
+                </button>
+              </div>
+            )}
+          </div>
+        )}
       </main>
 
       {/* Live region for screen reader announcements */}
