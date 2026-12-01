@@ -26,11 +26,9 @@ export const VALIDATION = {
 export const PAGINATION = {
   OBJECTS_PER_PAGE: 1000,   // S3 list objects limit
   MAX_LOAD_ALL_OBJECTS: 10000, // Safety cap when loading all items for client-side sorting
-  // Below ~100 items, native DOM rendering is fast enough and simpler to debug.
-  // Above that, we switch to virtual scrolling to avoid layout jank on large folders.
-  VIRTUAL_SCROLL_THRESHOLD: 100,
   ROW_HEIGHT: 44,           // Height of each row in virtual scroll (px)
-  OVERSCAN_COUNT: 5,        // Extra rows to render above/below viewport
+  ROW_HEIGHT_WITH_PATH: 60, // Height of each row when parent path is displayed (px)
+  OVERSCAN_COUNT: 20,       // Extra rows to render above/below viewport
   LOAD_MORE_THRESHOLD: 20,  // Start loading more when within this many items of the end
 } as const;
 

@@ -149,8 +149,8 @@ export function Sidebar({
                     {filteredBuckets.map((bucket, i) => (
                         <div
                             key={bucket.name}
-                            className={`sidebar-item group stagger-item h-8 !rounded ${selectedBucket === bucket.name ? 'active' : ''}`}
-                            style={{ animationDelay: `${i * 30}ms` }}
+                            className={`sidebar-item group ${i < 15 ? 'stagger-item ' : ''}h-8 !rounded ${selectedBucket === bucket.name ? 'active' : ''}`}
+                            style={i < 15 ? { animationDelay: `${i * 30}ms` } : undefined}
                             onClick={() => onBucketSelect(bucket.name)}
                             onKeyDown={(e) => e.key === 'Enter' && onBucketSelect(bucket.name)}
                             role="listitem"

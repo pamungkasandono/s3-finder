@@ -80,6 +80,7 @@ html {
   *::before,
   *::after {
     animation-duration: 0.01ms !important;
+    animation-delay: 0ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
@@ -537,9 +538,11 @@ select.input option {
 .animate-slideInRight { animation: slideInRight 300ms cubic-bezier(0.22, 1, 0.36, 1); }
 .animate-spin { animation: spin 1s linear infinite; }
 
-.stagger-item {
-  opacity: 0;
-  animation: fadeInUp 200ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+@media (prefers-reduced-motion: no-preference) {
+  .stagger-item {
+    opacity: 0;
+    animation: fadeInUp 200ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  }
 }
 
 /* Create bucket button - subtle glow on hover */

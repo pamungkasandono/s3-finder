@@ -1,5 +1,5 @@
-import { useRef, useCallback, useEffect, memo } from 'react';
-import { FixedSizeList as List } from 'react-window';
+import { useRef, useState, useCallback, useEffect, useLayoutEffect, useMemo, memo } from 'react';
+import { FixedSizeList as List, type ListOnItemsRenderedProps } from 'react-window';
 import { MoreHorizontal, Check, ArrowUp, ArrowDown } from 'lucide-react';
 import type { S3Object, SortField, SortDirection } from '../types';
 import { formatBytes, formatDate } from '../utils/formatters';
@@ -23,20 +23,60 @@ interface FileTableProps {
     onLoadMore?: () => void;
     showPath?: boolean;
     onNavigateToFolder?: (prefix: string) => void;
+    resetScrollKey?: string;
 }
 
-interface RowProps {
+export interface RowData {
+    objects: S3Object[];
+    selectedKeys: Set<string>;
+    onNavigate: (obj: S3Object) => void;
+    onContextMenu: (e: React.MouseEvent, obj: S3Object) => void;
+    onItemSelect: (index: number, key: string, isCurrentlySelected: boolean) => void;
+    showPath?: boolean;
+    onNavigateToFolder?: (prefix: string) => void;
+}
+
+export interface RowProps {
     index: number;
     style: React.CSSProperties;
-    data: {
-        objects: S3Object[];
-        selectedKeys: Set<string>;
-        onNavigate: (obj: S3Object) => void;
-        onContextMenu: (e: React.MouseEvent, obj: S3Object) => void;
-        onItemSelect: (index: number, key: string, isCurrentlySelected: boolean) => void;
-        showPath?: boolean;
-        onNavigateToFolder?: (prefix: string) => void;
-    };
+    data: RowData;
+}
+
+// Hoisted so react-window's PureComponent check never sees fresh inline references.
+const LIST_STYLE: React.CSSProperties = { overscrollBehavior: 'contain' };
+const getItemKey = (index: number, data: RowData) => data.objects[index]?.key ?? index;
+
+/**
+ * Pure row comparator for React.memo: ignores new itemData/style object wrappers
+ * when this row's own item, position, and selection state are unchanged.
+ */
+export function areRowPropsEqual(prev: RowProps, next: RowProps): boolean {
+    if (prev.index !== next.index) return false;
+    if (
+        prev.style.top !== next.style.top ||
+        prev.style.height !== next.style.height ||
+        prev.style.left !== next.style.left ||
+        prev.style.width !== next.style.width
+    ) {
+        return false;
+    }
+
+    const prevObj = prev.data.objects[prev.index];
+    const nextObj = next.data.objects[next.index];
+    if (prevObj !== nextObj) return false;
+    if (prev.data.showPath !== next.data.showPath) return false;
+
+    const key = nextObj?.key;
+    if (key !== undefined && prev.data.selectedKeys.has(key) !== next.data.selectedKeys.has(key)) {
+        return false;
+    }
+
+    return (
+        prev.data.onNavigate === next.data.onNavigate &&
+        prev.data.onContextMenu === next.data.onContextMenu &&
+        prev.data.onItemSelect === next.data.onItemSelect &&
+        prev.data.onNavigateToFolder === next.data.onNavigateToFolder
+    );
 }
 
 // Checkbox component for selection
@@ -80,12 +120,11 @@ function SortButton({ field, label, sortField, sortDirection, onSort, className 
     );
 }
 
-// react-window calls render on every visible row whenever *any* state changes
-// (e.g. a single checkbox toggle). Memo prevents re-rendering rows whose props
-// haven't actually changed, which matters when hundreds of rows are visible.
 const FileRow = memo(({ index, style, data }: RowProps) => {
     const { objects, selectedKeys, onNavigate, onContextMenu, onItemSelect, showPath, onNavigateToFolder } = data;
     const obj = objects[index];
+    if (!obj) return null;
+
     const fileName = getFileName(obj.key);
     const parentPath = showPath ? getParentPrefix(obj.key) : '';
     const isSelected = selectedKeys.has(obj.key);
@@ -93,17 +132,18 @@ const FileRow = memo(({ index, style, data }: RowProps) => {
     return (
         <div
             style={style}
-            className={`file-row flex items-center ${obj.isFolder ? 'is-folder cursor-pointer' : ''} ${isSelected ? 'bg-accent-purple/10' : ''}`}
+            className={`file-row group flex items-center border-b border-border transition-colors duration-75 ${obj.isFolder ? 'is-folder cursor-pointer' : ''} ${isSelected ? 'bg-accent-purple/10 hover:bg-accent-purple/15' : 'hover:bg-background-hover'}`}
             onContextMenu={e => onContextMenu(e, obj)}
             onClick={() => obj.isFolder && onNavigate(obj)}
             onKeyDown={(e) => obj.isFolder && e.key === 'Enter' && onNavigate(obj)}
             tabIndex={obj.isFolder ? 0 : -1}
             role="row"
+            aria-rowindex={index + 1}
             aria-label={obj.isFolder ? `Folder: ${fileName}` : `File: ${fileName}`}
             aria-selected={isSelected}
         >
             {/* Checkbox column */}
-            <div className="w-10 flex items-center justify-center pl-2">
+            <div className="w-10 flex items-center justify-center pl-2 flex-shrink-0" role="gridcell">
                 <SelectCheckbox
                     checked={isSelected}
                     onChange={() => onItemSelect(index, obj.key, isSelected)}
@@ -112,7 +152,7 @@ const FileRow = memo(({ index, style, data }: RowProps) => {
             </div>
 
             {/* Name column */}
-            <div className="flex-1 min-w-0 flex items-center gap-2 px-2 sm:px-3">
+            <div className="flex-1 min-w-0 flex items-center gap-2 px-2 sm:px-3" role="gridcell">
                 <span className={`file-icon flex-shrink-0 ${obj.isFolder ? 'text-accent-pink' : 'text-foreground-muted'}`} aria-hidden="true">
                     {getFileIcon(obj.key, obj.isFolder)}
                 </span>
@@ -134,26 +174,27 @@ const FileRow = memo(({ index, style, data }: RowProps) => {
             </div>
 
             {/* Type column */}
-            <div className="w-[76px] hidden lg:flex items-center justify-center text-foreground-muted text-[11px] px-2">
+            <div className="w-[76px] hidden lg:flex items-center justify-center text-foreground-muted text-[11px] px-2 flex-shrink-0" role="gridcell">
                 <span className="truncate">{getFileTypeLabel(obj.key, obj.isFolder)}</span>
             </div>
 
             {/* Size column */}
-            <div className="w-[72px] hidden sm:flex items-center justify-center text-foreground-muted text-xs px-2" style={{ fontVariantNumeric: 'tabular-nums' }}>
+            <div className="w-[72px] hidden sm:flex items-center justify-center text-foreground-muted text-xs px-2 flex-shrink-0" style={{ fontVariantNumeric: 'tabular-nums' }} role="gridcell">
                 {obj.isFolder ? '—' : formatBytes(obj.size)}
             </div>
 
             {/* Modified column */}
             <div
-                className="w-[88px] hidden md:flex items-center justify-center text-foreground-muted text-xs px-2"
+                className="w-[88px] hidden md:flex items-center justify-center text-foreground-muted text-xs px-2 flex-shrink-0"
                 style={{ fontVariantNumeric: 'tabular-nums' }}
                 title={!obj.isFolder && obj.lastModified ? new Date(obj.lastModified).toLocaleString() : undefined}
+                role="gridcell"
             >
                 {obj.isFolder ? '—' : obj.lastModified ? <time dateTime={obj.lastModified}>{formatDate(obj.lastModified)}</time> : '—'}
             </div>
 
             {/* Actions column */}
-            <div className="w-12 sm:w-14 flex items-center justify-end pr-2">
+            <div className="min-w-[3rem] sm:w-14 flex items-center justify-end pr-2 flex-shrink-0" role="gridcell">
                 {/* Size on mobile */}
                 {!obj.isFolder && (
                     <span className="text-xs text-foreground-muted sm:hidden mr-1 whitespace-nowrap" style={{ fontVariantNumeric: 'tabular-nums' }}>
@@ -162,7 +203,7 @@ const FileRow = memo(({ index, style, data }: RowProps) => {
                 )}
                 <button
                     onClick={e => { e.stopPropagation(); onContextMenu(e, obj); }}
-                    className="btn btn-ghost btn-icon w-8 h-8"
+                    className="btn btn-ghost btn-icon w-8 h-8 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 transition-opacity"
                     aria-label={`More options for ${fileName}`}
                     aria-haspopup="menu"
                 >
@@ -171,111 +212,37 @@ const FileRow = memo(({ index, style, data }: RowProps) => {
             </div>
         </div>
     );
-});
+}, areRowPropsEqual);
 
 FileRow.displayName = 'FileRow';
 
-// Standard table row for non-virtualized rendering
-function StandardRow({ obj, onNavigate, onContextMenu, onItemSelect, isSelected, index, skipAnimations, showPath, onNavigateToFolder }: {
-    obj: S3Object;
-    onNavigate: (obj: S3Object) => void;
-    onContextMenu: (e: React.MouseEvent, obj: S3Object) => void;
-    onItemSelect: (index: number, key: string, isCurrentlySelected: boolean) => void;
-    isSelected: boolean;
-    index: number;
-    skipAnimations: boolean;
-    showPath?: boolean;
-    onNavigateToFolder?: (prefix: string) => void;
-}) {
-    const fileName = getFileName(obj.key);
-    const parentPath = showPath ? getParentPrefix(obj.key) : '';
-
-    return (
-        <tr
-            className={`file-row ${!skipAnimations ? 'stagger-item' : ''} ${obj.isFolder ? 'is-folder' : ''} ${isSelected ? 'bg-accent-purple/10' : ''}`}
-            style={!skipAnimations ? { animationDelay: `${index * 25}ms` } : undefined}
-            onContextMenu={e => onContextMenu(e, obj)}
-            onClick={() => obj.isFolder && onNavigate(obj)}
-            onKeyDown={(e) => obj.isFolder && e.key === 'Enter' && onNavigate(obj)}
-            tabIndex={obj.isFolder ? 0 : -1}
-            role="row"
-            aria-label={obj.isFolder ? `Folder: ${fileName}` : `File: ${fileName}`}
-            aria-selected={isSelected}
-        >
-            <td className="py-1.5 sm:py-2 w-10">
-                <div className="flex items-center justify-center">
-                    <SelectCheckbox
-                        checked={isSelected}
-                        onChange={() => onItemSelect(index, obj.key, isSelected)}
-                        ariaLabel={`Select ${fileName}`}
-                    />
-                </div>
-            </td>
-            <td className="py-1.5 sm:py-2">
-                <div className="flex items-center gap-2">
-                    <span className={`file-icon flex-shrink-0 ${obj.isFolder ? 'text-accent-pink' : 'text-foreground-muted'}`} aria-hidden="true">
-                        {getFileIcon(obj.key, obj.isFolder)}
-                    </span>
-                    <div className="min-w-0 flex-1">
-                        <span className="file-name truncate block text-xs max-w-[120px] sm:max-w-none" title={obj.key}>
-                            {fileName.length > 20 && window.innerWidth < 640
-                                ? fileName.slice(0, 18) + '…'
-                                : fileName}
-                        </span>
-                        {showPath && (
-                            <button
-                                type="button"
-                                onClick={e => { e.stopPropagation(); onNavigateToFolder?.(parentPath); }}
-                                className="text-[11px] text-foreground-muted hover:text-accent-purple truncate block max-w-[160px] sm:max-w-md text-left transition-colors"
-                                title={parentPath ? `Open folder ${parentPath}` : 'Open bucket root'}
-                            >
-                                {parentPath || '/'}
-                            </button>
-                        )}
-                    </div>
-                </div>
-            </td>
-
-            <td className="text-foreground-muted text-[11px] hidden lg:table-cell !text-center !px-2 whitespace-nowrap">
-                {getFileTypeLabel(obj.key, obj.isFolder)}
-            </td>
-
-            <td className="text-foreground-muted text-xs hidden sm:table-cell !text-center !px-2 whitespace-nowrap" style={{ fontVariantNumeric: 'tabular-nums' }}>
-                {obj.isFolder ? '—' : formatBytes(obj.size)}
-            </td>
-
-            <td
-                className="text-foreground-muted text-xs hidden md:table-cell !text-center !px-2 whitespace-nowrap"
-                style={{ fontVariantNumeric: 'tabular-nums' }}
-                title={!obj.isFolder && obj.lastModified ? new Date(obj.lastModified).toLocaleString() : undefined}
-            >
-                {obj.isFolder ? '—' : obj.lastModified ? <time dateTime={obj.lastModified}>{formatDate(obj.lastModified)}</time> : '—'}
-            </td>
-
-            <td className="py-1.5 sm:py-2">
-                <div className="row-actions flex items-center justify-end">
-                    {!obj.isFolder && (
-                        <span className="text-xs text-foreground-muted sm:hidden mr-1 whitespace-nowrap" style={{ fontVariantNumeric: 'tabular-nums' }}>
-                            {formatBytes(obj.size)}
-                        </span>
-                    )}
-                    <button
-                        onClick={e => { e.stopPropagation(); onContextMenu(e, obj); }}
-                        className="btn btn-ghost btn-icon w-8 h-8"
-                        aria-label={`More options for ${fileName}`}
-                        aria-haspopup="menu"
-                    >
-                        <MoreHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
-                    </button>
-                </div>
-            </td>
-        </tr>
-    );
-}
-
-export function FileTable({ objects, loading, selectedKeys, onNavigate, onContextMenu, onSelect, onSelectAll, onSelectRange, sortField, sortDirection, onSort, hasMore, loadingMore, onLoadMore, showPath, onNavigateToFolder }: FileTableProps) {
-    const containerRef = useRef<HTMLDivElement>(null);
+export function FileTable({
+    objects,
+    loading,
+    selectedKeys,
+    onNavigate,
+    onContextMenu,
+    onSelect,
+    onSelectAll,
+    onSelectRange,
+    sortField,
+    sortDirection,
+    onSort,
+    hasMore,
+    loadingMore,
+    onLoadMore,
+    showPath,
+    onNavigateToFolder,
+    resetScrollKey,
+}: FileTableProps) {
+    // Callback ref ensures useLayoutEffect runs when the list slot mounts after the loading skeleton unmounts.
+    const [listContainer, setListContainer] = useState<HTMLDivElement | null>(null);
+    const [listHeight, setListHeight] = useState(0);
+    const listRef = useRef<List<RowData>>(null);
     const lastClickedIndexRef = useRef<number>(-1);
+    const objectsRef = useRef(objects);
+    objectsRef.current = objects;
+
     // Track shift state via global keydown/keyup instead of reading e.shiftKey in
     // click handlers. React's synthetic onChange for checkboxes doesn't reliably
     // propagate the native shiftKey property, so we maintain our own ground truth.
@@ -295,44 +262,75 @@ export function FileTable({ objects, loading, selectedKeys, onNavigate, onContex
         };
     }, []);
 
+    useLayoutEffect(() => {
+        if (!listContainer) {
+            setListHeight(0);
+            return;
+        }
+
+        const updateHeight = () => {
+            const nextHeight = listContainer.clientHeight;
+            setListHeight(prev => (prev === nextHeight ? prev : nextHeight));
+        };
+
+        updateHeight();
+
+        if (typeof ResizeObserver === 'undefined') {
+            window.addEventListener('resize', updateHeight);
+            return () => window.removeEventListener('resize', updateHeight);
+        }
+
+        const observer = new ResizeObserver(updateHeight);
+        observer.observe(listContainer);
+        return () => observer.disconnect();
+    }, [listContainer]);
+
     // Reset shift anchor when objects list changes
     useEffect(() => {
         lastClickedIndexRef.current = -1;
     }, [objects]);
 
+    // Reset scroll position when switching bucket/folder/search/sort
+    useEffect(() => {
+        listRef.current?.scrollTo(0);
+    }, [resetScrollKey]);
+
     // Handle item selection with shift+click range support
     const handleItemSelect = useCallback((index: number, key: string, isCurrentlySelected: boolean) => {
         if (shiftKeyRef.current && lastClickedIndexRef.current >= 0 && lastClickedIndexRef.current !== index) {
+            const currentObjects = objectsRef.current;
             const start = Math.min(lastClickedIndexRef.current, index);
             const end = Math.max(lastClickedIndexRef.current, index);
-            const keysInRange = objects.slice(start, end + 1).map(obj => obj.key);
+            const keysInRange = currentObjects.slice(start, end + 1).map(obj => obj.key);
             onSelectRange(keysInRange);
         } else {
             onSelect(key, !isCurrentlySelected);
         }
         lastClickedIndexRef.current = index;
-    }, [objects, onSelect, onSelectRange]);
+    }, [onSelect, onSelectRange]);
 
-    // Below ~100 items a real DOM table with stagger animations feels nicer.
-    // Above that threshold, rendering all rows tanks scroll performance, so we
-    // switch to react-window's virtual scroll which only mounts visible rows.
-    const useVirtualization = objects.length > PAGINATION.VIRTUAL_SCROLL_THRESHOLD;
+    const itemData = useMemo<RowData>(() => ({
+        objects,
+        selectedKeys,
+        onNavigate,
+        onContextMenu,
+        onItemSelect: handleItemSelect,
+        showPath,
+        onNavigateToFolder,
+    }), [objects, selectedKeys, onNavigate, onContextMenu, handleItemSelect, showPath, onNavigateToFolder]);
 
-    // Get container height for virtual list
-    const getHeight = useCallback(() => {
-        if (containerRef.current) {
-            return containerRef.current.clientHeight;
+    const handleItemsRendered = useCallback(({ visibleStopIndex }: ListOnItemsRenderedProps) => {
+        if (hasMore && !loadingMore && onLoadMore && visibleStopIndex >= objects.length - PAGINATION.LOAD_MORE_THRESHOLD) {
+            onLoadMore();
         }
-        return 400;
-    }, []);
+    }, [hasMore, loadingMore, onLoadMore, objects.length]);
 
     const allSelected = objects.length > 0 && objects.every(obj => selectedKeys.has(obj.key));
-
     const sortProps = { sortField, sortDirection, onSort };
 
     if (loading && objects.length === 0) {
         return (
-            <div className="p-3 sm:p-4 space-y-2" role="status" aria-label="Loading files">
+            <div className="h-full overflow-y-auto p-3 sm:p-4 space-y-2" role="status" aria-label="Loading files">
                 {[...Array(5)].map((_, i) => (
                     <div
                         key={i}
@@ -350,118 +348,57 @@ export function FileTable({ objects, loading, selectedKeys, onNavigate, onContex
         );
     }
 
-    // Virtual scrolling for large lists
-    if (useVirtualization) {
-        return (
-            <div ref={containerRef} className="h-full flex flex-col">
-                {/* Header with sortable columns */}
-                <div className="flex items-center border-b border-border bg-background-secondary/50 text-xs font-medium text-foreground-muted uppercase tracking-wider">
-                    <div className="w-10 flex items-center justify-center pl-2">
-                        <SelectCheckbox
-                            checked={allSelected}
-                            onChange={() => onSelectAll(!allSelected)}
-                            ariaLabel={allSelected ? 'Deselect all' : 'Select all'}
-                        />
-                    </div>
-                    <div className="flex-1 px-2 sm:px-3 py-2">
-                        <SortButton field="name" label="Name" {...sortProps} />
-                    </div>
-                    <div className="w-[76px] hidden lg:flex justify-center px-2 py-2">
-                        Type
-                    </div>
-                    <div className="w-[72px] hidden sm:flex justify-center px-2 py-2">
-                        <SortButton field="size" label="Size" {...sortProps} />
-                    </div>
-                    <div className="w-[88px] hidden md:flex justify-center px-2 py-2">
-                        <SortButton field="lastModified" label="Modified" {...sortProps} />
-                    </div>
-                    <div className="w-12 sm:w-14 py-2"><span className="sr-only">Actions</span></div>
+    return (
+        <div className="h-full flex flex-col overflow-hidden" role="grid" aria-label="Files and folders" aria-rowcount={objects.length}>
+            {/* Header with sortable columns */}
+            <div
+                className="flex items-center flex-shrink-0 border-b border-border bg-background-secondary text-[11px] font-medium text-foreground-muted uppercase tracking-wider"
+                role="row"
+            >
+                <div className="w-10 flex items-center justify-center pl-2 flex-shrink-0" role="columnheader">
+                    <SelectCheckbox
+                        checked={allSelected}
+                        onChange={() => onSelectAll(!allSelected)}
+                        ariaLabel={allSelected ? 'Deselect all' : 'Select all'}
+                    />
                 </div>
+                <div className="flex-1 min-w-0 px-2 sm:px-3 py-2" role="columnheader">
+                    <SortButton field="name" label="Name" {...sortProps} />
+                </div>
+                <div className="w-[76px] hidden lg:flex justify-center px-2 py-2 flex-shrink-0" role="columnheader">
+                    Type
+                </div>
+                <div className="w-[72px] hidden sm:flex justify-center px-2 py-2 flex-shrink-0" role="columnheader">
+                    <SortButton field="size" label="Size" {...sortProps} />
+                </div>
+                <div className="w-[88px] hidden md:flex justify-center px-2 py-2 flex-shrink-0" role="columnheader">
+                    <SortButton field="lastModified" label="Modified" {...sortProps} />
+                </div>
+                <div className="w-12 sm:w-14 py-2 flex-shrink-0" role="columnheader"><span className="sr-only">Actions</span></div>
+            </div>
 
-                {/* Virtualized list */}
-                <div className="flex-1" style={{ minHeight: 0 }}>
+            {/* Virtualized list */}
+            <div ref={setListContainer} className="flex-1 min-h-0 overflow-hidden">
+                {listHeight > 0 && (
                     <List
-                        height={getHeight()}
-                        itemCount={objects.length}
-                        itemSize={showPath ? PAGINATION.ROW_HEIGHT + 16 : PAGINATION.ROW_HEIGHT}
+                        ref={listRef}
+                        height={listHeight}
                         width="100%"
+                        itemCount={objects.length}
+                        itemSize={showPath ? PAGINATION.ROW_HEIGHT_WITH_PATH : PAGINATION.ROW_HEIGHT}
+                        itemKey={getItemKey}
                         overscanCount={PAGINATION.OVERSCAN_COUNT}
-                        itemData={{ objects, selectedKeys, onNavigate, onContextMenu, onItemSelect: handleItemSelect, showPath, onNavigateToFolder }}
-                        onItemsRendered={({ visibleStopIndex }) => {
-                            if (hasMore && !loadingMore && onLoadMore && visibleStopIndex >= objects.length - 20) {
-                                onLoadMore();
-                            }
-                        }}
+                        itemData={itemData}
+                        style={LIST_STYLE}
+                        onItemsRendered={handleItemsRendered}
                     >
                         {FileRow}
                     </List>
-                </div>
-                {loadingMore && (
-                    <div className="flex items-center justify-center py-3 text-foreground-muted text-sm">
-                        <svg className="w-4 h-4 animate-spin mr-2" viewBox="0 0 24 24" fill="none">
-                            <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                            <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
-                        </svg>
-                        Loading more...
-                    </div>
                 )}
             </div>
-        );
-    }
 
-    // 100+ simultaneous CSS stagger animations destroy the frame rate (each row
-    // triggers its own composite layer). Skip them when the list is large enough
-    // that the visual payoff isn't worth the perf hit.
-    const skipAnimations = objects.length > 100;
-
-    return (
-        <>
-            <table className="table" role="grid" aria-label="Files and folders">
-                <thead>
-                    <tr>
-                        <th scope="col" className="w-10">
-                            <div className="flex items-center justify-center">
-                                <SelectCheckbox
-                                    checked={allSelected}
-                                    onChange={() => onSelectAll(!allSelected)}
-                                    ariaLabel={allSelected ? 'Deselect all' : 'Select all'}
-                                />
-                            </div>
-                        </th>
-                        <th scope="col">
-                            <SortButton field="name" label="Name" {...sortProps} />
-                        </th>
-                        <th scope="col" className="w-[76px] hidden lg:table-cell !text-center !px-2">
-                            Type
-                        </th>
-                        <th scope="col" className="w-[72px] hidden sm:table-cell !text-center !px-2">
-                            <SortButton field="size" label="Size" {...sortProps} className="justify-center w-full" />
-                        </th>
-                        <th scope="col" className="w-[88px] hidden md:table-cell !text-center !px-2">
-                            <SortButton field="lastModified" label="Modified" {...sortProps} className="justify-center w-full" />
-                        </th>
-                        <th scope="col" className="w-12 sm:w-14"><span className="sr-only">Actions</span></th>
-                    </tr>
-                </thead>
-                <tbody>
-                    {objects.map((obj, i) => (
-                        <StandardRow
-                            key={obj.key}
-                            obj={obj}
-                            onNavigate={onNavigate}
-                            onContextMenu={onContextMenu}
-                            onItemSelect={handleItemSelect}
-                            isSelected={selectedKeys.has(obj.key)}
-                            index={i}
-                            skipAnimations={skipAnimations}
-                            showPath={showPath}
-                            onNavigateToFolder={onNavigateToFolder}
-                        />
-                    ))}
-                </tbody>
-            </table>
             {loadingMore && (
-                <div className="flex items-center justify-center py-3 text-foreground-muted text-sm">
+                <div className="flex items-center justify-center py-2.5 border-t border-border bg-background-secondary/40 text-foreground-muted text-sm flex-shrink-0">
                     <svg className="w-4 h-4 animate-spin mr-2" viewBox="0 0 24 24" fill="none">
                         <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
                         <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
@@ -469,16 +406,6 @@ export function FileTable({ objects, loading, selectedKeys, onNavigate, onContex
                     Loading more...
                 </div>
             )}
-            {hasMore && !loadingMore && (
-                <div className="flex items-center justify-center py-4">
-                    <button
-                        onClick={onLoadMore}
-                        className="btn btn-ghost text-sm text-foreground-secondary hover:text-foreground"
-                    >
-                        Load more files...
-                    </button>
-                </div>
-            )}
-        </>
+        </div>
     );
 }

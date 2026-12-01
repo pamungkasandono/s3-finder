@@ -544,9 +544,9 @@ export default function App() {
     }
   };
 
-  const handleNavigate = (obj: S3Object) => {
+  const handleNavigate = useCallback((obj: S3Object) => {
     if (obj.isFolder) setCurrentPath(obj.key);
-  };
+  }, []);
 
   const handleGoBack = () => {
     const parts = currentPath.split('/').filter(Boolean);
@@ -835,10 +835,10 @@ export default function App() {
     }
   };
 
-  const handleContextMenu = (e: React.MouseEvent, obj: S3Object) => {
+  const handleContextMenu = useCallback((e: React.MouseEvent, obj: S3Object) => {
     e.preventDefault();
     setContextMenu({ x: e.clientX, y: e.clientY, object: obj });
-  };
+  }, []);
 
   const handleConnectionChange = () => {
     // Reset state when switching connections
@@ -935,6 +935,8 @@ export default function App() {
   }
 
   // Authenticated - show app
+  const fileTableResetKey = `${selectedBucket ?? ''}\0${currentPath}\0${searchResults !== null ? `s:${searchScope}:${searchQuery}` : 'b'}\0${sortField}\0${sortDirection}`;
+
   return (
     <div className="h-screen flex bg-background overflow-hidden">
       {/* Skip link for accessibility */}
@@ -988,9 +990,9 @@ export default function App() {
         <UploadProgress uploading={uploading} progress={uploadProgress} />
         <DropOverlay isDragActive={isDragActive} />
 
-        <div className="flex-1 overflow-y-auto">
+        <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
           {selectedBucket && searchResults !== null && !searching && (
-            <div className="flex flex-wrap items-center justify-between gap-2 px-3 sm:px-4 py-2 border-b border-border bg-background-secondary/40 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2 px-3 sm:px-4 py-2 border-b border-border bg-background-secondary/40 text-xs flex-shrink-0">
               <div className="flex items-center gap-2 min-w-0">
                 <span className="text-foreground-secondary">
                   {displayObjects.length}{searchTruncated ? '+' : ''} {displayObjects.length === 1 ? 'result' : 'results'}
@@ -1027,7 +1029,7 @@ export default function App() {
             </div>
           )}
           {showPartialSortBanner && (
-            <div className="flex flex-wrap items-center justify-between gap-2 px-3 sm:px-4 py-2 border-b border-border bg-background-secondary/40 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2 px-3 sm:px-4 py-2 border-b border-border bg-background-secondary/40 text-xs flex-shrink-0">
               <span className="text-foreground-secondary">
                 {loadingAll
                   ? `Loading remaining items… (${objects.length.toLocaleString()} loaded)`
@@ -1055,46 +1057,59 @@ export default function App() {
             </div>
           )}
           {!activeConnection ? (
-            <EmptyState
-              icon={Database}
-              title="No connection configured"
-              description="Add an S3 connection to get started"
-              action={
-                <button
-                  onClick={() => setShowConnectionManager(true)}
-                  className="group mt-6 px-6 py-3 rounded-lg border border-dashed border-border text-foreground-secondary hover:text-accent-purple hover:border-accent-purple hover:bg-accent-purple/5 transition-all text-sm font-medium"
-                >
-                  Add Connection
-                </button>
-              }
-            />
+            <div className="flex-1 min-h-0 overflow-y-auto">
+              <EmptyState
+                icon={Database}
+                title="No connection configured"
+                description="Add an S3 connection to get started"
+                action={
+                  <button
+                    onClick={() => setShowConnectionManager(true)}
+                    className="group mt-6 px-6 py-3 rounded-lg border border-dashed border-border text-foreground-secondary hover:text-accent-purple hover:border-accent-purple hover:bg-accent-purple/5 transition-all text-sm font-medium"
+                  >
+                    Add Connection
+                  </button>
+                }
+              />
+            </div>
           ) : !selectedBucket ? (
-            <EmptyState icon={Database} title="No bucket selected" description="Select a bucket from the sidebar" />
+            <div className="flex-1 min-h-0 overflow-y-auto">
+              <EmptyState icon={Database} title="No bucket selected" description="Select a bucket from the sidebar" />
+            </div>
           ) : searching ? (
-            <EmptyState icon={Database} title="Searching..." description="" />
+            <div className="flex-1 min-h-0 overflow-y-auto">
+              <EmptyState icon={Database} title="Searching..." description="" />
+            </div>
           ) : searchResults && displayObjects.length === 0 ? (
-            <EmptyState icon={Folder} title="No results" description="No files or folders match your search" />
+            <div className="flex-1 min-h-0 overflow-y-auto">
+              <EmptyState icon={Folder} title="No results" description="No files or folders match your search" />
+            </div>
           ) : displayObjects.length === 0 && !loading ? (
-            <EmptyState icon={Folder} title="Empty folder" description="Drop files here to upload" />
+            <div className="flex-1 min-h-0 overflow-y-auto">
+              <EmptyState icon={Folder} title="Empty folder" description="Drop files here to upload" />
+            </div>
           ) : (
-            <FileTable
-              objects={displayObjects}
-              loading={loading}
-              selectedKeys={selectedKeys}
-              onNavigate={handleNavigate}
-              onContextMenu={handleContextMenu}
-              onSelect={handleSelect}
-              onSelectAll={handleSelectAll}
-              onSelectRange={handleSelectRange}
-              sortField={sortField}
-              sortDirection={sortDirection}
-              onSort={handleSort}
-              hasMore={hasMore}
-              loadingMore={loadingMore}
-              onLoadMore={loadMore}
-              showPath={searchResults !== null}
-              onNavigateToFolder={handleNavigateToFolder}
-            />
+            <div className="flex-1 min-h-0 overflow-hidden">
+              <FileTable
+                objects={displayObjects}
+                loading={loading}
+                selectedKeys={selectedKeys}
+                onNavigate={handleNavigate}
+                onContextMenu={handleContextMenu}
+                onSelect={handleSelect}
+                onSelectAll={handleSelectAll}
+                onSelectRange={handleSelectRange}
+                sortField={sortField}
+                sortDirection={sortDirection}
+                onSort={handleSort}
+                hasMore={hasMore}
+                loadingMore={loadingMore}
+                onLoadMore={loadMore}
+                showPath={searchResults !== null}
+                onNavigateToFolder={handleNavigateToFolder}
+                resetScrollKey={fileTableResetKey}
+              />
+            </div>
           )}
         </div>
         {selectedBucket && searchResults === null && !loading && (
