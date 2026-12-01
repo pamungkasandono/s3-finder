@@ -37,3 +37,7 @@ apps/server/data/
 *.db-shm
 *.db-wal
 encryption.key
+
+# Desktop build artifacts
+release/
+apps/desktop/build/icon.iconset/

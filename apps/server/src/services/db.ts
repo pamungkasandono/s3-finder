@@ -1,7 +1,6 @@
-import Database, { Database as DatabaseType, Statement } from 'better-sqlite3';
+import { DatabaseSync } from 'node:sqlite';
 import path from 'path';
 import fs from 'fs';
-import { EventEmitter } from 'events';
 import session from 'express-session';
 
 const DATA_DIR = process.env.DATA_DIR || '/data';
@@ -9,7 +8,7 @@ const DB_PATH = path.join(DATA_DIR, 's3explorer.db');
 
 // Ensure data directory exists and is writable. Managed volumes (Railway, Fly, etc.)
 // are mounted root:root, so a non-root process would otherwise die with a cryptic
-// SQLITE_CANTOPEN from better-sqlite3 -- fail fast with an actionable message instead.
+// SQLITE_CANTOPEN -- fail fast with an actionable message instead.
 try {
   if (!fs.existsSync(DATA_DIR)) {
     fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -27,11 +26,11 @@ try {
   process.exit(1);
 }
 
-const db: DatabaseType = new Database(DB_PATH);
+const db = new DatabaseSync(DB_PATH);
 // WAL mode lets readers and writers operate concurrently -- without it, the express
 // request handlers would block each other on every DB access.
-db.pragma('journal_mode = WAL');
-db.pragma('foreign_keys = ON');
+db.exec('PRAGMA journal_mode = WAL');
+db.exec('PRAGMA foreign_keys = ON');
 
 // Initialize schema
 db.exec(`
@@ -164,12 +163,12 @@ const connClearActive = db.prepare('UPDATE connections SET is_active = 0');
 const connSetActiveById = db.prepare('UPDATE connections SET is_active = 1 WHERE id = ?');
 
 export const connections = {
-  getAll: () => connGetAll.all() as ConnectionRecord[],
-  getById: (id: number) => connGetById.get(id) as ConnectionRecord | undefined,
-  getActive: () => connGetActive.get() as ConnectionRecord | undefined,
+  getAll: () => connGetAll.all() as unknown as ConnectionRecord[],
+  getById: (id: number) => connGetById.get(id) as unknown as ConnectionRecord | undefined,
+  getActive: () => connGetActive.get() as unknown as ConnectionRecord | undefined,
 
   count: () => {
-    const row = db.prepare('SELECT COUNT(*) as count FROM connections').get() as { count: number };
+    const row = db.prepare('SELECT COUNT(*) as count FROM connections').get() as unknown as { count: number };
     return row.count;
   },
 
@@ -184,10 +183,15 @@ export const connections = {
   delete: (id: number) => connDelete.run(id),
 
   setActive: (id: number) => {
-    db.transaction(() => {
+    db.exec('BEGIN');
+    try {
       connClearActive.run();
       connSetActiveById.run(id);
-    })();
+      db.exec('COMMIT');
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
+    }
   },
 
   clearActive: () => connClearActive.run(),
@@ -231,9 +235,19 @@ export const preferences = {
 
 // Hourly cleanup keeps the sessions and rate_limits tables from growing unbounded.
 // An hour is frequent enough to prevent bloat but infrequent enough to be invisible.
-setInterval(() => {
+const cleanupTimer = setInterval(() => {
   const store = new SQLiteStore();
   store.clearExpired();
   const dayAgo = Date.now() - 86400000;
   rateLimits.cleanup(Date.now(), dayAgo);
 }, 3600000);
+cleanupTimer.unref();
+
+export function closeDb(): void {
+  clearInterval(cleanupTimer);
+  try {
+    db.close();
+  } catch {
+    // Ignore errors when closing during shutdown
+  }
+}

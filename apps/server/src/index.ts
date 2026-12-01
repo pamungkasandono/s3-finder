@@ -1,14 +1,15 @@
-import 'dotenv/config';
+import './env.js';
 import express from 'express';
 import session from 'express-session';
 import helmet from 'helmet';
+import http from 'http';
 import path from 'path';
 import fs from 'fs';
 import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 
-import { SQLiteStore, preferences } from './services/db.js';
-import { requireAuth } from './middleware/auth.js';
+import { SQLiteStore, preferences, closeDb } from './services/db.js';
+import { requireAuth, authReady } from './middleware/auth.js';
 import { parseTrustProxy } from './utils/security.js';
 import authRouter from './routes/auth.js';
 import bucketsRouter from './routes/buckets.js';
@@ -21,7 +22,6 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const app = express();
-const PORT = process.env.PORT || 3000;
 
 // Security headers
 app.use(helmet({
@@ -59,14 +59,18 @@ app.use((req, res, next) => {
   next();
 });
 
-// Session secret priority: DB (persisted during setup wizard) > env var > random.
-// DB takes precedence so the setup wizard's choice survives container restarts even
-// without env vars. Random fallback works for dev but invalidates all sessions on restart.
+// Session secret priority: DB (persisted during setup wizard or desktop first run) > env var > random.
+// DB takes precedence so the choice survives restarts even without env vars.
 let sessionSecret = preferences.get('session_secret') || process.env.SESSION_SECRET;
 
 if (!sessionSecret) {
-  console.warn('WARNING: SESSION_SECRET not set, generating random secret. Sessions will invalidate on restart.');
   sessionSecret = crypto.randomBytes(32).toString('hex');
+  if (process.env.DESKTOP_MODE === 'true') {
+    preferences.set('session_secret', sessionSecret);
+    console.log('Desktop mode: Auto-generated and persisted session secret');
+  } else {
+    console.warn('WARNING: SESSION_SECRET not set, generating random secret. Sessions will invalidate on restart.');
+  }
 } else {
   console.log('Using configured session secret');
 }
@@ -115,8 +119,8 @@ app.use((err: any, req: express.Request, res: express.Response, next: express.Ne
   }
 });
 
-// Serve static files if they exist (Production / Docker)
-const publicPath = path.join(__dirname, '..', 'public');
+// Serve static files if they exist (Production / Docker / Desktop)
+const publicPath = process.env.PUBLIC_DIR || path.join(__dirname, '..', 'public');
 
 if (fs.existsSync(publicPath)) {
   console.log(`Serving static files from: ${publicPath}`);
@@ -131,7 +135,86 @@ if (fs.existsSync(publicPath)) {
   console.log(`Static files not found at ${publicPath} (Running in API-only/Dev mode)`);
 }
 
-app.listen(PORT, () => {
-  console.log(`S3 Explorer running on http://localhost:${PORT}`);
+export interface ServerHandle {
+  server: http.Server;
+  port: number;
+  host: string;
+  close: () => Promise<void>;
+}
+
+function listenAsync(server: http.Server, port: number, host?: string): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const onError = (err: NodeJS.ErrnoException) => {
+      server.removeListener('listening', onListening);
+      reject(err);
+    };
+    const onListening = () => {
+      server.removeListener('error', onError);
+      const addr = server.address();
+      if (addr && typeof addr === 'object') {
+        resolve(addr.port);
+      } else {
+        resolve(port);
+      }
+    };
+
+    server.once('error', onError);
+    server.once('listening', onListening);
+    if (host) {
+      server.listen(port, host);
+    } else {
+      server.listen(port);
+    }
+  });
+}
+
+export async function startServer(options?: {
+  host?: string;
+  port?: number;
+  fallbackRandomPort?: boolean;
+}): Promise<ServerHandle> {
+  await authReady;
+
+  const requestedPort = options?.port ?? (
+    process.env.PORT !== undefined && process.env.PORT !== ''
+      ? Number(process.env.PORT)
+      : 3000
+  );
+  const host = options?.host ?? process.env.HOST;
+  const server = http.createServer(app);
+
+  let actualPort: number;
+  try {
+    actualPort = await listenAsync(server, requestedPort, host);
+  } catch (err: any) {
+    if (options?.fallbackRandomPort && err?.code === 'EADDRINUSE' && requestedPort !== 0) {
+      actualPort = await listenAsync(server, 0, host);
+    } else {
+      throw err;
+    }
+  }
+
+  const displayHost = host || 'localhost';
+  console.log(`S3 Explorer running on http://${displayHost}:${actualPort}`);
   console.log(`Environment: ${process.env.NODE_ENV || 'development'}`);
-});
+
+  return {
+    server,
+    port: actualPort,
+    host: displayHost,
+    close: async () => {
+      await new Promise<void>((resolve) => {
+        server.close(() => resolve());
+      });
+      closeDb();
+    },
+  };
+}
+
+const isDirectRun = Boolean(process.argv[1] && path.resolve(process.argv[1]) === __filename);
+if (isDirectRun && process.env.DESKTOP_EMBEDDED !== 'true') {
+  startServer().catch((err) => {
+    console.error('Failed to start server:', err);
+    process.exit(1);
+  });
+}

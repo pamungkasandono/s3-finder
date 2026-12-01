@@ -1,6 +1,67 @@
 import { Request, Response, NextFunction } from 'express';
-import argon2 from 'argon2';
-import { rateLimits } from '../services/db.js';
+import crypto from 'crypto';
+import { rateLimits, preferences } from '../services/db.js';
+
+const SCRYPT_N = 16384;
+const SCRYPT_R = 8;
+const SCRYPT_P = 1;
+const SCRYPT_KEYLEN = 64;
+
+function scryptAsync(
+  password: string,
+  salt: Buffer,
+  keylen: number,
+  options: crypto.ScryptOptions
+): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    crypto.scrypt(password, salt, keylen, options, (err, derivedKey) => {
+      if (err) {
+        reject(err);
+      } else {
+        resolve(derivedKey);
+      }
+    });
+  });
+}
+
+async function hashPassword(password: string): Promise<string> {
+  const salt = crypto.randomBytes(16);
+  const derived = await scryptAsync(password, salt, SCRYPT_KEYLEN, {
+    N: SCRYPT_N,
+    r: SCRYPT_R,
+    p: SCRYPT_P,
+  });
+  return `scrypt$${SCRYPT_N}$${SCRYPT_R}$${SCRYPT_P}$${salt.toString('hex')}$${derived.toString('hex')}`;
+}
+
+async function verifyPassword(storedHash: string, password: string): Promise<boolean> {
+  const parts = storedHash.split('$');
+  if (parts.length !== 6 || parts[0] !== 'scrypt') {
+    return false;
+  }
+
+  const N = Number(parts[1]);
+  const r = Number(parts[2]);
+  const p = Number(parts[3]);
+  const saltHex = parts[4];
+  const expectedHex = parts[5];
+
+  if (!Number.isFinite(N) || !Number.isFinite(r) || !Number.isFinite(p) || !saltHex || !expectedHex) {
+    return false;
+  }
+
+  try {
+    const salt = Buffer.from(saltHex, 'hex');
+    const expected = Buffer.from(expectedHex, 'hex');
+    const derived = await scryptAsync(password, salt, expected.length, { N, r, p });
+    if (derived.length !== expected.length) {
+      return false;
+    }
+    return crypto.timingSafeEqual(derived, expected);
+  } catch {
+    return false;
+  }
+}
 
 // Password validation helper (exported for setup route)
 export function validatePasswordStrength(password: string): { valid: boolean; reason?: string } {
@@ -83,15 +144,13 @@ function resetAttempts(ip: string): void {
   rateLimits.reset(ip);
 }
 
-import { preferences } from '../services/db.js';
-
 // Global state
 let passwordHash: string = '';
 let setupMode = false;
 
 // Three auth modes, checked in order:
 // 1. APP_PASSWORD env var -- for CI/Docker where you set creds at deploy time
-// 2. DB hash -- set via the setup wizard, already argon2-hashed so we use it directly
+// 2. DB hash -- set via the setup wizard, already scrypt-hashed so we use it directly
 // 3. Setup mode -- no password anywhere, so force the user through first-run setup
 export async function initializeAuth() {
   const envPassword = process.env.APP_PASSWORD;
@@ -102,9 +161,7 @@ export async function initializeAuth() {
     if (!strengthCheck.valid) {
       console.warn(`WARNING: APP_PASSWORD is weak (${strengthCheck.reason}). Use a stronger password in production.`);
     }
-    // Argon2id is the default -- resistant to both side-channel and GPU attacks,
-    // unlike bcrypt which has a 72-byte input limit and weaker GPU resistance.
-    passwordHash = await argon2.hash(envPassword);
+    passwordHash = await hashPassword(envPassword);
     setupMode = false;
     return;
   }
@@ -128,7 +185,7 @@ export async function initializeAuth() {
 }
 
 // Start initialization
-initializeAuth().catch(err => {
+export const authReady = initializeAuth().catch(err => {
   console.error('Failed to initialize auth:', err);
 });
 
@@ -137,7 +194,7 @@ export function isSetupMode() {
 }
 
 export async function setAdminPassword(password: string) {
-  passwordHash = await argon2.hash(password);
+  passwordHash = await hashPassword(password);
   preferences.set('admin_password', passwordHash);
   setupMode = false;
   console.log('Auth: Admin password set successfully');
@@ -175,7 +232,7 @@ export async function login(req: Request, res: Response): Promise<void> {
   }
 
   try {
-    const valid = await argon2.verify(passwordHash, password);
+    const valid = await verifyPassword(passwordHash, password);
 
     if (!valid) {
       recordAttempt(ip);

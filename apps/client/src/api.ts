@@ -163,6 +163,11 @@ export async function getAuthStatus(): Promise<{ authenticated: boolean; loginTi
   }
 }
 
+export async function getSetupStatus(): Promise<{ configured: boolean; autoSessionSecret?: boolean }> {
+  const res = await fetchWithTimeout(`${API_BASE}/setup/status`);
+  return handleResponse(res);
+}
+
 export async function setup(password: string, sessionSecret?: string): Promise<void> {
   const res = await fetchWithTimeout(`${API_BASE}/setup`, {
     method: 'POST',

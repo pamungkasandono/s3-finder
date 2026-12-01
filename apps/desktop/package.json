@@ -1,0 +1,85 @@
+{
+  "name": "s3-explorer-desktop",
+  "version": "3.0.0",
+  "description": "Local-only desktop application for S3 Explorer",
+  "private": true,
+  "type": "module",
+  "main": "app/dist/main.js",
+  "scripts": {
+    "icons": "node scripts/make-icons.mjs",
+    "stage": "node scripts/stage.mjs",
+    "dev": "node scripts/dev.mjs",
+    "build:mac": "npm run stage && electron-builder --mac",
+    "build:win": "npm run stage && electron-builder --win",
+    "build:all": "npm run stage && electron-builder --mac --win"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "electron": "^35.2.0",
+    "electron-builder": "^25.1.8",
+    "typescript": "^5.3.3"
+  },
+  "build": {
+    "appId": "com.s3explorer.desktop",
+    "productName": "S3 Explorer",
+    "asar": true,
+    "npmRebuild": false,
+    "directories": {
+      "app": "app",
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "dist/**/*",
+      "!dist/public/**/*",
+      "package.json",
+      {
+        "from": "node_modules",
+        "to": "node_modules",
+        "filter": [
+          "**/*",
+          "!**/*.d.ts",
+          "!**/*.map",
+          "!**/{test,__tests__,tests,example,examples}/**/*"
+        ]
+      }
+    ],
+    "extraResources": [
+      {
+        "from": "app/dist/public",
+        "to": "public"
+      }
+    ],
+    "mac": {
+      "category": "public.app-category.developer-tools",
+      "icon": "build/icon.icns",
+      "identity": null,
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64"
+          ]
+        }
+      ]
+    },
+    "win": {
+      "icon": "build/icon.png",
+      "signAndEditExecutable": false,
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
+    }
+  }
+}

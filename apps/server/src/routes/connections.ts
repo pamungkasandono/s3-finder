@@ -168,7 +168,7 @@ router.post('/', async (req: Request, res: Response) => {
       bucket
     );
 
-    res.json({ success: true, id: result.lastInsertRowid, testPassed, testError });
+    res.json({ success: true, id: Number(result.lastInsertRowid), testPassed, testError });
   } catch (err: any) {
     if (err.message?.includes('UNIQUE constraint')) {
       res.status(400).json({ error: 'Connection name already exists' });

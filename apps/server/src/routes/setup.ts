@@ -6,8 +6,14 @@ const router = express.Router();
 
 // Check setup status
 router.get('/status', (req, res) => {
+    const autoSessionSecret = Boolean(
+        process.env.DESKTOP_MODE === 'true' ||
+        process.env.SESSION_SECRET ||
+        preferences.get('session_secret')
+    );
     res.json({
         configured: !isSetupMode(),
+        autoSessionSecret,
     });
 });
 
@@ -41,7 +47,12 @@ router.post('/', async (req, res) => {
     if (hasProvidedSecret && (typeof sessionSecret !== 'string' || sessionSecret.trim().length < 32)) {
         return res.status(400).json({ error: 'Session secret must be at least 32 characters' });
     }
-    if (!process.env.SESSION_SECRET && !hasProvidedSecret) {
+    const hasConfiguredSecret = Boolean(
+        process.env.SESSION_SECRET ||
+        preferences.get('session_secret') ||
+        process.env.DESKTOP_MODE === 'true'
+    );
+    if (!hasConfiguredSecret && !hasProvidedSecret) {
         return res.status(400).json({ error: 'Session secret must be at least 32 characters' });
     }
 
