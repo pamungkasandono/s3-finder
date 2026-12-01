@@ -13,6 +13,10 @@ router.get('/status', (req, res) => {
 
 // Perform setup (set password)
 router.post('/', async (req, res) => {
+    if (process.env.DISABLE_SETUP_WIZARD === 'true') {
+        return res.status(403).json({ error: 'Setup wizard is disabled.' });
+    }
+
     // Setup is deliberately one-shot: once a password exists (via env var or this
     // wizard), this endpoint returns 403 forever. Otherwise any unauthenticated
     // request could reset the admin password.
@@ -22,22 +26,31 @@ router.post('/', async (req, res) => {
 
     const { password, sessionSecret } = req.body;
 
-    if (!password) {
+    if (!password || typeof password !== 'string') {
         return res.status(400).json({ error: 'Password is required' });
     }
 
-    // 2. Validate strength
+    // 2. Validate password strength
     const check = validatePasswordStrength(password);
     if (!check.valid) {
         return res.status(400).json({ error: check.reason });
     }
 
+    // 3. Validate session secret on server side
+    const hasProvidedSecret = sessionSecret !== undefined && sessionSecret !== null && sessionSecret !== '';
+    if (hasProvidedSecret && (typeof sessionSecret !== 'string' || sessionSecret.trim().length < 32)) {
+        return res.status(400).json({ error: 'Session secret must be at least 32 characters' });
+    }
+    if (!process.env.SESSION_SECRET && !hasProvidedSecret) {
+        return res.status(400).json({ error: 'Session secret must be at least 32 characters' });
+    }
+
     try {
-        // 3. Set password and session secret
+        // 4. Set password and session secret
         await setAdminPassword(password);
 
-        if (sessionSecret) {
-            preferences.set('session_secret', sessionSecret);
+        if (hasProvidedSecret) {
+            preferences.set('session_secret', sessionSecret.trim());
             console.log('Setup: Session secret configured');
         }
 

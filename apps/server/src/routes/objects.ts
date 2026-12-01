@@ -6,6 +6,7 @@ import * as s3 from '../services/s3.js';
 import * as zip from '../services/zip.js';
 import { isValidBucketName } from '../utils/validation.js';
 import { assertBucketAllowed } from '../utils/pinnedBucket.js';
+import { getProxyResponseHeaders } from '../utils/security.js';
 
 const router = Router();
 
@@ -116,11 +117,15 @@ router.get('/:bucket/proxy', async (req: Request, res: Response) => {
       return res.status(404).json({ error: 'Object not found' });
     }
 
-    if (contentType) {
-      res.setHeader('Content-Type', contentType);
-    }
+    const forceDownload = req.query.download === '1' || req.query.download === 'true';
+    res.setHeader('Content-Type', contentType || 'application/octet-stream');
     if (contentLength) {
       res.setHeader('Content-Length', contentLength);
+    }
+
+    const securityHeaders = getProxyResponseHeaders(key, contentType, forceDownload);
+    for (const [header, value] of Object.entries(securityHeaders)) {
+      res.setHeader(header, value);
     }
 
     // Handle stream errors during transfer

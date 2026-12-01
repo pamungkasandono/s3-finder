@@ -36,10 +36,6 @@ interface RateLimitRecord {
 }
 
 function getClientIp(req: Request): string {
-  const forwarded = req.headers['x-forwarded-for'];
-  if (typeof forwarded === 'string') {
-    return forwarded.split(',')[0].trim();
-  }
   return req.ip || req.socket.remoteAddress || 'unknown';
 }
 
@@ -102,6 +98,10 @@ export async function initializeAuth() {
 
   if (envPassword) {
     console.log('Auth: Using APP_PASSWORD from environment');
+    const strengthCheck = validatePasswordStrength(envPassword);
+    if (!strengthCheck.valid) {
+      console.warn(`WARNING: APP_PASSWORD is weak (${strengthCheck.reason}). Use a stronger password in production.`);
+    }
     // Argon2id is the default -- resistant to both side-channel and GPU attacks,
     // unlike bcrypt which has a 72-byte input limit and weaker GPU resistance.
     passwordHash = await argon2.hash(envPassword);
@@ -116,6 +116,11 @@ export async function initializeAuth() {
     passwordHash = dbPassword;
     setupMode = false;
     return;
+  }
+
+  if (process.env.DISABLE_SETUP_WIZARD === 'true') {
+    console.error('FATAL: DISABLE_SETUP_WIZARD=true but neither APP_PASSWORD nor a stored admin password is configured.');
+    process.exit(1);
   }
 
   console.log('Auth: No password configured - entering SETUP MODE');

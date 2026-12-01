@@ -31,6 +31,10 @@ services:
       - APP_PASSWORD=${APP_PASSWORD}
       # Session signing key (use: openssl rand -hex 32)
       - SESSION_SECRET=${SESSION_SECRET}
+      # Set to true in production to disable unauthenticated first-run setup
+      - DISABLE_SETUP_WIZARD=${DISABLE_SETUP_WIZARD:-false}
+      # Leave false without a reverse proxy; set to 1 behind Nginx/ALB/Ingress
+      - TRUST_PROXY=${TRUST_PROXY:-false}
     volumes:
       - app_data:/data
     depends_on:

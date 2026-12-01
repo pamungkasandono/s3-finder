@@ -331,8 +331,11 @@ export async function getObjectMetadata(bucket: string, key: string): Promise<Ob
   return handleResponse<ObjectMetadata>(res);
 }
 
-export function getProxyUrl(bucket: string, key: string): string {
+export function getProxyUrl(bucket: string, key: string, download = false): string {
   const params = new URLSearchParams({ key });
+  if (download) {
+    params.set('download', '1');
+  }
   return `${API_BASE}/objects/${encodeURIComponent(bucket)}/proxy?${params}`;
 }
 

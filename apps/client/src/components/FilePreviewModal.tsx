@@ -210,7 +210,7 @@ export function FilePreviewModal({ object, bucket, onClose, onDownload, objects,
                 );
 
             case 'pdf':
-                return <iframe src={proxyUrl} className="w-full h-full border-0 rounded bg-white" title={fileName} />;
+                return <iframe src={proxyUrl} className="w-full h-full border-0 rounded bg-white" title={fileName} referrerPolicy="no-referrer" />;
 
             default:
                 return (

@@ -9,6 +9,7 @@ import { fileURLToPath } from 'url';
 
 import { SQLiteStore, preferences } from './services/db.js';
 import { requireAuth } from './middleware/auth.js';
+import { parseTrustProxy } from './utils/security.js';
 import authRouter from './routes/auth.js';
 import bucketsRouter from './routes/buckets.js';
 import objectsRouter from './routes/objects.js';
@@ -28,17 +29,17 @@ app.use(helmet({
     directives: {
       defaultSrc: ["'self'"],
       scriptSrc: ["'self'"],
-      styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com", "https://fonts.gstatic.com"],
-      fontSrc: ["'self'", "https://fonts.googleapis.com", "https://fonts.gstatic.com"],
+      styleSrc: ["'self'", "'unsafe-inline'"],
+      fontSrc: ["'self'"],
       imgSrc: ["'self'", "data:", "blob:"],
       connectSrc: ["'self'"],
     },
   },
 }));
 
-// Only trust the first proxy hop -- prevents IP spoofing via chained X-Forwarded-For headers
-// when deployed behind a single reverse proxy (Railway, nginx, ALB, etc.)
-app.set('trust proxy', 1);
+// Default to false when running without a reverse proxy so spoofed X-Forwarded-For
+// headers cannot bypass IP rate limits. Set TRUST_PROXY=1 behind a single reverse proxy.
+app.set('trust proxy', parseTrustProxy(process.env.TRUST_PROXY));
 
 // Body parsing
 app.use(express.json({ limit: '10mb' }));

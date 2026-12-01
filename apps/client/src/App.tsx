@@ -529,7 +529,7 @@ export default function App() {
 
   const handleDownload = (obj: S3Object) => {
     if (!selectedBucket) return;
-    triggerDownload(api.getProxyUrl(selectedBucket, obj.key), getFileName(obj.key));
+    triggerDownload(api.getProxyUrl(selectedBucket, obj.key, true), getFileName(obj.key));
   };
 
   // Zip download: the server expands folders and mints a one-shot token, then the
