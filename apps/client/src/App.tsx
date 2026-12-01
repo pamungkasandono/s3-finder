@@ -4,6 +4,7 @@ import { Folder, FolderOpen, Database, Download, FolderArchive, Edit3, Trash2, E
 import * as api from './api';
 import type { Bucket, S3Object, ToastState, ContextMenuState, SortField, SortDirection } from './types';
 import { getFileName, getParentPrefix, isPreviewable, triggerDownload } from './utils/fileUtils';
+import { normalizeBucketName, validateBucketName } from './utils/validation';
 import { resolveUploadConflicts, generateUniqueName, hasNameConflict } from './utils/uniqueName';
 import { useNetworkStatus } from './hooks/useNetworkStatus';
 import { Sidebar } from './components/Sidebar';
@@ -486,8 +487,14 @@ export default function App() {
   const { getRootProps, getInputProps, isDragActive } = useDropzone({ onDrop, noClick: true });
 
   const handleCreateBucket = async () => {
-    if (!newName.trim()) return;
-    const name = newName.trim().toLowerCase().replace(/[^a-z0-9-]/g, '-');
+    const name = normalizeBucketName(newName);
+    if (!name) return;
+
+    const validation = validateBucketName(name, { pathStyle: activeConnection?.forcePathStyle ?? false });
+    if (!validation.valid) {
+      showToastMsg(validation.error || 'Invalid bucket name', 'error');
+      return;
+    }
 
     // Check if bucket already exists
     const existingBucketNames = new Set(buckets.map(b => b.name.toLowerCase()));

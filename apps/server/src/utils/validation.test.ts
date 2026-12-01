@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { isValidBucketName } from './validation.js';
-import { validateBucketName } from '../../../client/src/utils/validation.js';
+import { normalizeBucketName, validateBucketName } from '../../../client/src/utils/validation.js';
 
 describe('server isValidBucketName', () => {
   it('allows underscores and legacy uppercase in path-style mode (default)', () => {
@@ -31,6 +31,12 @@ describe('client validateBucketName', () => {
     const dnsRes = validateBucketName('my_bucket', { pathStyle: false });
     assert.equal(dnsRes.valid, false);
     assert.match(dnsRes.error || '', /Path-style URLs/);
+  });
+
+  it('preserves underscores and dots when normalizing bucket names instead of rewriting to dashes', () => {
+    assert.equal(normalizeBucketName('  My_Bucket.2026  '), 'my_bucket.2026');
+    assert.equal(validateBucketName(normalizeBucketName('my_bucket.2026'), { pathStyle: true }).valid, true);
+    assert.equal(validateBucketName(normalizeBucketName('my_bucket'), { pathStyle: false }).valid, false);
   });
 
   it('blocks consecutive periods and IP-formatted names in both modes', () => {

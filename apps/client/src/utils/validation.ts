@@ -13,8 +13,12 @@ export interface ValidationResult {
     error?: string;
 }
 
+export function normalizeBucketName(name: string): string {
+    return name.trim().toLowerCase();
+}
+
 export function validateBucketName(name: string, options?: { pathStyle?: boolean }): ValidationResult {
-    const trimmed = name.trim().toLowerCase();
+    const trimmed = normalizeBucketName(name);
     const pathStyle = options?.pathStyle ?? false;
 
     if (!trimmed) {
