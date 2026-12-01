@@ -192,6 +192,7 @@ export interface ConnectionConfig {
   region?: string;
   forcePathStyle?: boolean;
   bucket?: string;
+  sourceConnectionId?: number;
 }
 
 export async function listConnections(): Promise<Connection[]> {

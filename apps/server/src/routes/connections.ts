@@ -20,6 +20,30 @@ function parseRegion(value: unknown): string | null {
   return typeof value === 'string' && value.trim() ? value.trim() : null;
 }
 
+function resolveSourceCredentials(
+  sourceConnectionId: unknown,
+  accessKey?: string,
+  secretKey?: string
+): { accessKey: string; secretKey: string } | { error: string; status: number } {
+  let source: ConnectionRecord | undefined;
+
+  if (sourceConnectionId !== undefined && sourceConnectionId !== null && sourceConnectionId !== '') {
+    const id = Number(sourceConnectionId);
+    if (!Number.isInteger(id) || id <= 0) {
+      return { error: 'Invalid sourceConnectionId', status: 400 };
+    }
+    source = connections.getById(id);
+    if (!source) {
+      return { error: 'Source connection not found', status: 404 };
+    }
+  }
+
+  return {
+    accessKey: accessKey?.trim() || (source ? unpackAndDecrypt(source.access_key_enc) : ''),
+    secretKey: secretKey?.trim() || (source ? unpackAndDecrypt(source.secret_key_enc) : ''),
+  };
+}
+
 // Get all connections (without decrypted creds)
 router.get('/', (req: Request, res: Response) => {
   try {
@@ -68,11 +92,20 @@ router.get('/active', (req: Request, res: Response) => {
 // Create new connection
 router.post('/', async (req: Request, res: Response) => {
   try {
-    const { name, endpoint, accessKey, secretKey, forcePathStyle } = req.body;
+    const { name, endpoint, accessKey, secretKey, forcePathStyle, sourceConnectionId } = req.body;
     const region = parseRegion(req.body.region);
     const bucket = req.body.bucket?.trim() || null;
 
-    if (!name?.trim() || !endpoint?.trim() || !accessKey?.trim() || !secretKey?.trim()) {
+    const creds = resolveSourceCredentials(sourceConnectionId, accessKey, secretKey);
+    if ('error' in creds) {
+      res.status(creds.status).json({ error: creds.error });
+      return;
+    }
+
+    const finalAccessKey = creds.accessKey;
+    const finalSecretKey = creds.secretKey;
+
+    if (!name?.trim() || !endpoint?.trim() || !finalAccessKey || !finalSecretKey) {
       res.status(400).json({ error: 'name, endpoint, accessKey, secretKey required and cannot be empty' });
       return;
     }
@@ -98,8 +131,8 @@ router.post('/', async (req: Request, res: Response) => {
     // configuring ahead of time before the S3 endpoint is ready.
     const config: S3ConnectionConfig = {
       endpoint,
-      accessKey,
-      secretKey,
+      accessKey: finalAccessKey,
+      secretKey: finalSecretKey,
       region: region || 'us-east-1',
       forcePathStyle: forcePathStyle ?? true,
     };
@@ -122,8 +155,8 @@ router.post('/', async (req: Request, res: Response) => {
 
     // Credentials are AES-256-GCM encrypted before touching the DB -- even if the
     // SQLite file is exfiltrated, keys are useless without the encryption.key file.
-    const accessKeyEnc = encryptAndPack(accessKey);
-    const secretKeyEnc = encryptAndPack(secretKey);
+    const accessKeyEnc = encryptAndPack(finalAccessKey);
+    const secretKeyEnc = encryptAndPack(finalSecretKey);
 
     const result = connections.create(
       name,
@@ -285,11 +318,20 @@ router.post('/disconnect', (req: Request, res: Response) => {
 // Test connection without saving
 router.post('/test', async (req: Request, res: Response) => {
   try {
-    const { endpoint, accessKey, secretKey, forcePathStyle } = req.body;
+    const { endpoint, accessKey, secretKey, forcePathStyle, sourceConnectionId } = req.body;
     const region = parseRegion(req.body.region);
     const bucket = req.body.bucket?.trim() || null;
 
-    if (!endpoint || !accessKey || !secretKey) {
+    const creds = resolveSourceCredentials(sourceConnectionId, accessKey, secretKey);
+    if ('error' in creds) {
+      res.status(creds.status).json({ error: creds.error });
+      return;
+    }
+
+    const finalAccessKey = creds.accessKey;
+    const finalSecretKey = creds.secretKey;
+
+    if (!endpoint || !finalAccessKey || !finalSecretKey) {
       res.status(400).json({ error: 'endpoint, accessKey, secretKey required' });
       return;
     }
@@ -307,8 +349,8 @@ router.post('/test', async (req: Request, res: Response) => {
 
     const config: S3ConnectionConfig = {
       endpoint,
-      accessKey,
-      secretKey,
+      accessKey: finalAccessKey,
+      secretKey: finalSecretKey,
       region: region || 'us-east-1',
       forcePathStyle: forcePathStyle ?? true,
     };

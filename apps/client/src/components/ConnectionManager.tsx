@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import { Plus, Trash2, Check, Server, ChevronDown, AlertCircle, RefreshCw, ChevronRight, Pencil } from 'lucide-react';
+import { Plus, Trash2, Check, Server, ChevronDown, AlertCircle, RefreshCw, ChevronRight, Pencil, Copy } from 'lucide-react';
 import * as api from '../api';
 import type { Connection, ConnectionConfig } from '../api';
 import { Modal } from './Modal';
@@ -148,6 +148,19 @@ function getRegionsForProvider(providerId: string) {
   }
 }
 
+function getUniqueCopyName(baseName: string, existingConnections: Connection[]): string {
+  const existingNames = new Set(existingConnections.map(c => c.name.trim().toLowerCase()));
+  const firstCandidate = `${baseName} (Copy)`;
+  if (!existingNames.has(firstCandidate.toLowerCase())) {
+    return firstCandidate;
+  }
+  let index = 2;
+  while (existingNames.has(`${baseName} (Copy ${index})`.toLowerCase())) {
+    index++;
+  }
+  return `${baseName} (Copy ${index})`;
+}
+
 interface ConnectionManagerProps {
   isOpen: boolean;
   onClose: () => void;
@@ -160,6 +173,7 @@ export function ConnectionManager({ isOpen, onClose, onConnectionChange }: Conne
   const [error, setError] = useState<string | null>(null);
   const [view, setView] = useState<'list' | 'form'>('list');
   const [editingId, setEditingId] = useState<number | null>(null);
+  const [copyFrom, setCopyFrom] = useState<{ id: number; name: string } | null>(null);
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<{ success: boolean; message: string } | null>(null);
@@ -185,6 +199,8 @@ export function ConnectionManager({ isOpen, onClose, onConnectionChange }: Conne
     if (isOpen) {
       loadConnections();
       setView('list');
+      setEditingId(null);
+      setCopyFrom(null);
       setError(null);
       setTestResult(null); // Reset test result when modal opens
     }
@@ -221,6 +237,7 @@ export function ConnectionManager({ isOpen, onClose, onConnectionChange }: Conne
       bucket: '',
     });
     setEditingId(null);
+    setCopyFrom(null);
     setSelectedProvider('custom');
     setView('list');
     setTestResult(null);
@@ -277,6 +294,7 @@ export function ConnectionManager({ isOpen, onClose, onConnectionChange }: Conne
         region: form.region,
         forcePathStyle: form.forcePathStyle,
         bucket: form.bucket || undefined,
+        sourceConnectionId: copyFrom?.id ?? editingId ?? undefined,
       });
       setTestResult({ success: true, message: `Connection successful! Found ${result.bucketCount} bucket${result.bucketCount !== 1 ? 's' : ''}.` });
     } catch (err: any) {
@@ -293,7 +311,10 @@ export function ConnectionManager({ isOpen, onClose, onConnectionChange }: Conne
       if (editingId) {
         await api.updateConnection(editingId, form);
       } else {
-        await api.createConnection(form);
+        await api.createConnection({
+          ...form,
+          ...(copyFrom ? { sourceConnectionId: copyFrom.id } : {}),
+        });
       }
       await loadConnections();
       onConnectionChange();
@@ -346,11 +367,37 @@ export function ConnectionManager({ isOpen, onClose, onConnectionChange }: Conne
       bucket: conn.bucket || '',
     });
     setEditingId(conn.id);
+    setCopyFrom(null);
+    setError(null);
+    setTestResult(null);
     setSelectedProvider('custom'); // Or try to infer from endpoint? Keeping simple for now.
     // A stored region the dropdown doesn't know (e.g. "garage") would otherwise
     // render as the first option while the form silently keeps the real value.
     setCustomRegion(!getRegionsForProvider('custom').some(r => r.value === conn.region));
     setRegionTouched(false);
+    setBucketTouched(false);
+    setView('form');
+  }
+
+  function startCopy(e: React.MouseEvent, conn: Connection) {
+    e.stopPropagation();
+    setForm({
+      name: getUniqueCopyName(conn.name, connections),
+      endpoint: conn.endpoint,
+      accessKey: '',
+      secretKey: '',
+      region: conn.region,
+      forcePathStyle: conn.forcePathStyle,
+      bucket: conn.bucket || '',
+    });
+    setEditingId(null);
+    setCopyFrom({ id: conn.id, name: conn.name });
+    setError(null);
+    setTestResult(null);
+    setSelectedProvider('custom');
+    setCustomRegion(!getRegionsForProvider('custom').some(r => r.value === conn.region));
+    setRegionTouched(false);
+    setBucketTouched(false);
     setView('form');
   }
 
@@ -443,6 +490,14 @@ export function ConnectionManager({ isOpen, onClose, onConnectionChange }: Conne
 
                       <div className="flex items-center gap-1 flex-shrink-0">
                         <button
+                          onClick={(e) => startCopy(e, conn)}
+                          className="p-1.5 text-foreground-muted hover:text-accent-purple rounded transition-colors"
+                          title="Copy connection"
+                          aria-label={`Copy ${conn.name}`}
+                        >
+                          <Copy className="w-4 h-4" />
+                        </button>
+                        <button
                           onClick={(e) => startEdit(e, conn)}
                           className="p-1.5 text-foreground-muted hover:text-accent-purple rounded transition-colors"
                           title="Edit"
@@ -475,6 +530,11 @@ export function ConnectionManager({ isOpen, onClose, onConnectionChange }: Conne
             </div>
           ) : (
             <div className="flex-1 flex flex-col">
+              {copyFrom && (
+                <div className="mb-3 px-3 py-2 rounded-md bg-accent-purple/10 border border-accent-purple/25 text-xs text-foreground-secondary">
+                  Copying from <span className="font-medium text-foreground">"{copyFrom.name}"</span> — leave Access Key &amp; Secret Key empty to reuse existing credentials.
+                </div>
+              )}
               <div className="space-y-3">
                 {/* Provider Selector */}
                 <div className="space-y-1.5">
@@ -608,7 +668,7 @@ export function ConnectionManager({ isOpen, onClose, onConnectionChange }: Conne
                       type="text"
                       value={form.accessKey}
                       onChange={(e) => setForm({ ...form, accessKey: e.target.value })}
-                      placeholder="AKIA…"
+                      placeholder={copyFrom || editingId ? 'Leave empty to keep existing' : 'AKIA…'}
                       className="input font-mono h-10 text-sm"
                       autoComplete="off"
                       spellCheck="false"
@@ -621,7 +681,7 @@ export function ConnectionManager({ isOpen, onClose, onConnectionChange }: Conne
                       type="password"
                       value={form.secretKey}
                       onChange={(e) => setForm({ ...form, secretKey: e.target.value })}
-                      placeholder="••••••••"
+                      placeholder={copyFrom || editingId ? 'Leave empty to keep existing' : '••••••••'}
                       className="input font-mono h-10 text-sm"
                       autoComplete="off"
                     />
@@ -651,7 +711,7 @@ export function ConnectionManager({ isOpen, onClose, onConnectionChange }: Conne
 
                   <button
                     onClick={handleTest}
-                    disabled={testing || !form.endpoint || (!editingId && (!form.accessKey || !form.secretKey))}
+                    disabled={testing || !form.endpoint || (!editingId && !copyFrom && (!form.accessKey || !form.secretKey))}
                     className="group text-xs text-foreground-muted hover:text-accent-purple transition-colors flex items-center gap-1.5 disabled:opacity-50 px-2 py-1 rounded hover:bg-accent-purple/10"
                     aria-label="Test connection"
                   >
@@ -683,7 +743,7 @@ export function ConnectionManager({ isOpen, onClose, onConnectionChange }: Conne
               {/* Action Buttons */}
               <div className="grid grid-cols-2 gap-2 mt-4 pt-3 border-t border-border">
                 <button
-                  onClick={() => { setView('list'); setTestResult(null); }}
+                  onClick={resetForm}
                   className="py-2 px-3 rounded-md bg-background-tertiary text-foreground-secondary hover:text-foreground hover:bg-background-hover border border-border transition-all text-sm font-medium"
                 >
                   Cancel
