@@ -6,7 +6,12 @@ import * as s3 from '../services/s3.js';
 import * as zip from '../services/zip.js';
 import { isValidBucketName } from '../utils/validation.js';
 import { assertBucketAllowed } from '../utils/pinnedBucket.js';
-import { getProxyResponseHeaders } from '../utils/security.js';
+import {
+  getProxyResponseHeaders,
+  isPdfMagicBytes,
+  peekStream,
+  shouldInspectPdfStream,
+} from '../utils/security.js';
 
 const router = Router();
 
@@ -118,18 +123,32 @@ router.get('/:bucket/proxy', async (req: Request, res: Response) => {
     }
 
     const forceDownload = req.query.download === '1' || req.query.download === 'true';
-    res.setHeader('Content-Type', contentType || 'application/octet-stream');
+    let effectiveContentType = contentType;
+    let nodeStream = body as import('stream').Readable;
+
+    if (shouldInspectPdfStream(key, contentType, forceDownload)) {
+      const { head, stream } = await peekStream(nodeStream, 5);
+      nodeStream = stream;
+      effectiveContentType = isPdfMagicBytes(head) ? 'application/pdf' : 'application/octet-stream';
+    }
+
+    res.setHeader('Content-Type', effectiveContentType || 'application/octet-stream');
     if (contentLength) {
       res.setHeader('Content-Length', contentLength);
     }
 
-    const securityHeaders = getProxyResponseHeaders(key, contentType, forceDownload);
+    const securityHeaders = getProxyResponseHeaders(key, effectiveContentType, forceDownload);
     for (const [header, value] of Object.entries(securityHeaders)) {
       res.setHeader(header, value);
     }
 
+    res.on('close', () => {
+      if (!res.writableFinished && !nodeStream.destroyed) {
+        nodeStream.destroy();
+      }
+    });
+
     // Handle stream errors during transfer
-    const nodeStream = body as import('stream').Readable;
     nodeStream.on('error', (err: Error) => {
       console.error('Stream error during proxy:', err);
       if (!res.headersSent) {

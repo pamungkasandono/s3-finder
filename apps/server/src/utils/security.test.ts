@@ -1,10 +1,14 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { Readable } from 'stream';
 import {
   parseTrustProxy,
   isSafeInlineContentType,
   buildContentDisposition,
   getProxyResponseHeaders,
+  isPdfMagicBytes,
+  shouldInspectPdfStream,
+  peekStream,
 } from './security.js';
 
 describe('parseTrustProxy', () => {
@@ -80,10 +84,7 @@ describe('getProxyResponseHeaders', () => {
   it('serves PDF inline with PDF-compatible CSP unless download is forced', () => {
     const inlinePdf = getProxyResponseHeaders('docs/manual.pdf', 'application/pdf', false);
     assert.match(inlinePdf['Content-Disposition'], /^inline;/);
-    assert.equal(
-      inlinePdf['Content-Security-Policy'],
-      "default-src 'none'; object-src 'self'; frame-ancestors 'self'"
-    );
+    assert.equal(inlinePdf['Content-Security-Policy'], "frame-ancestors 'self'");
 
     const downloadPdf = getProxyResponseHeaders('docs/manual.pdf', 'application/pdf', true);
     assert.match(downloadPdf['Content-Disposition'], /^attachment;/);
@@ -93,5 +94,47 @@ describe('getProxyResponseHeaders', () => {
   it('sanitizes special characters and unicode in filenames', () => {
     const cd = buildContentDisposition('attachment', 'folder/bad"name\n;test café.txt');
     assert.match(cd, /^attachment; filename="bad_name__test caf_\.txt"; filename\*=UTF-8''/);
+  });
+});
+
+describe('PDF stream verification', () => {
+  it('checks strict %PDF- magic bytes at offset 0', () => {
+    assert.equal(isPdfMagicBytes(Buffer.from('%PDF-1.7\n')), true);
+    assert.equal(isPdfMagicBytes(Buffer.from('<html>%PDF-1.7')), false);
+    assert.equal(isPdfMagicBytes(Buffer.from('%PDF')), false);
+    assert.equal(isPdfMagicBytes(Buffer.alloc(0)), false);
+  });
+
+  it('inspects declared PDFs and octet-stream .pdf files unless forced download', () => {
+    assert.equal(shouldInspectPdfStream('payslip.pdf', 'application/pdf', false), true);
+    assert.equal(shouldInspectPdfStream('payslip.PDF', 'application/octet-stream', false), true);
+    assert.equal(shouldInspectPdfStream('payslip.pdf', undefined, false), true);
+    assert.equal(shouldInspectPdfStream('payslip.pdf', 'text/html', false), false);
+    assert.equal(shouldInspectPdfStream('image.png', 'application/octet-stream', false), false);
+    assert.equal(shouldInspectPdfStream('payslip.pdf', 'application/pdf', true), false);
+  });
+
+  it('peeks leading bytes while preserving full stream contents', async () => {
+    const payload = '%PDF-1.4\nhello world stream payload';
+    const source = Readable.from(['%PD', 'F-1.4\n', 'hello world ', 'stream payload']);
+    const { head, stream } = await peekStream(source, 5);
+
+    assert.equal(isPdfMagicBytes(head), true);
+
+    const chunks: Buffer[] = [];
+    for await (const chunk of stream) {
+      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    }
+    assert.equal(Buffer.concat(chunks).toString('utf8'), payload);
+  });
+
+  it('handles short and empty streams in peekStream', async () => {
+    const shortSource = Readable.from(['abc']);
+    const shortRes = await peekStream(shortSource, 5);
+    assert.equal(shortRes.head.toString('utf8'), 'abc');
+
+    const emptySource = Readable.from([]);
+    const emptyRes = await peekStream(emptySource, 5);
+    assert.equal(emptyRes.head.length, 0);
   });
 });
