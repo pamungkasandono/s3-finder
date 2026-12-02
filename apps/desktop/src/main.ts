@@ -109,13 +109,73 @@ function isLocalUrl(rawUrl: string): boolean {
   }
 }
 
-function createMainWindow(url: string): void {
+const LOADING_HTML = `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>S3 Explorer</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      background: #13111c;
+      color: #ffffff;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      user-select: none;
+    }
+    .wrap {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 14px;
+      text-align: center;
+    }
+    .spinner {
+      width: 28px;
+      height: 28px;
+      border-radius: 50%;
+      border: 2.5px solid rgba(147, 51, 234, 0.22);
+      border-top-color: #9333EA;
+      animation: spin 0.75s linear infinite;
+    }
+    .title {
+      font-size: 16px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+    }
+    .sub {
+      font-size: 12px;
+      color: rgba(255, 255, 255, 0.55);
+    }
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="spinner" aria-hidden="true"></div>
+    <div class="title">S3 Explorer</div>
+    <div class="sub">Starting local server...</div>
+  </div>
+</body>
+</html>`;
+
+const LOADING_URL = `data:text/html;charset=utf-8,${encodeURIComponent(LOADING_HTML)}`;
+
+function createMainWindow(url?: string): BrowserWindow {
   const win = new BrowserWindow({
     width: 1280,
     height: 840,
     minWidth: 960,
     minHeight: 640,
-    show: false,
+    backgroundColor: '#13111c',
+    show: true,
     title: 'S3 Explorer',
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
@@ -123,10 +183,6 @@ function createMainWindow(url: string): void {
       nodeIntegration: false,
       sandbox: true,
     },
-  });
-
-  win.once('ready-to-show', () => {
-    win.show();
   });
 
   win.webContents.setWindowOpenHandler(({ url: targetUrl }) => {
@@ -150,8 +206,9 @@ function createMainWindow(url: string): void {
     }
   });
 
-  win.loadURL(url);
+  win.loadURL(url || LOADING_URL);
   mainWindow = win;
+  return win;
 }
 
 async function startEmbeddedServer(): Promise<string> {
@@ -190,12 +247,18 @@ async function startEmbeddedServer(): Promise<string> {
 
 if (gotLock) {
   app.whenReady().then(async () => {
+    buildApplicationMenu();
+    const win = createMainWindow();
     try {
-      buildApplicationMenu();
       const url = await startEmbeddedServer();
-      createMainWindow(url);
+      if (!win.isDestroyed()) {
+        await win.loadURL(url);
+      }
     } catch (err) {
       console.error('S3 Explorer Startup Error:', err);
+      if (!win.isDestroyed()) {
+        win.destroy();
+      }
       dialog.showErrorBox(
         'S3 Explorer Startup Error',
         err instanceof Error ? err.stack || err.message : String(err)
