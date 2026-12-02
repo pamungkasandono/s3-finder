@@ -217,16 +217,27 @@ if (gotLock) {
   });
 
   app.on('before-quit', async (event) => {
-    if (isQuitting || !serverHandle) {
+    if (isQuitting) {
+      return;
+    }
+    if (!serverHandle) {
       return;
     }
     event.preventDefault();
     isQuitting = true;
+
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.destroy();
+      mainWindow = null;
+    }
+
     try {
       await serverHandle.close();
+    } catch (err) {
+      console.error('Error closing embedded server:', err);
     } finally {
       serverHandle = null;
-      app.quit();
+      app.exit(0);
     }
   });
 }

@@ -204,7 +204,24 @@ export async function startServer(options?: {
     host: displayHost,
     close: async () => {
       await new Promise<void>((resolve) => {
-        server.close(() => resolve());
+        let settled = false;
+        const finish = () => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          resolve();
+        };
+
+        const timer = setTimeout(finish, 1500);
+        timer.unref();
+
+        server.close(finish);
+        if (typeof server.closeIdleConnections === 'function') {
+          server.closeIdleConnections();
+        }
+        if (typeof server.closeAllConnections === 'function') {
+          server.closeAllConnections();
+        }
       });
       closeDb();
     },
