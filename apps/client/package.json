@@ -1,7 +1,7 @@
 {
   "name": "s3-explorer-client",
   "private": true,
-  "version": "3.0.0",
+  "version": "0.1.0",
   "type": "module",
   "scripts": {
     "dev": "vite",

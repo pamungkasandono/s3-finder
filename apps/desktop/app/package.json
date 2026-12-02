@@ -1,6 +1,6 @@
 {
   "name": "s3-explorer-desktop-app",
-  "version": "3.0.2",
+  "version": "0.1.0",
   "description": "S3 Explorer Desktop Runtime",
   "private": true,
   "type": "module",
@@ -9,6 +9,7 @@
     "@aws-sdk/client-s3": "^3.478.0",
     "archiver": "^7.0.1",
     "dotenv": "^16.3.1",
+    "electron-updater": "^6.6.2",
     "express": "^4.22.2",
     "express-session": "^1.18.2",
     "helmet": "^8.1.0",

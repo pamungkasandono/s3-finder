@@ -1,0 +1,38 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+> **Attribution:** This personal desktop project is forked from [subratomandal/s3explorer](https://github.com/subratomandal/s3explorer) (MIT License, Copyright (c) 2026 Subrato Mandal).
+
+## [Unreleased]
+
+## [0.1.0] - 2026-12-02
+
+### Added
+- **Local-Only Electron Desktop App (`apps/desktop`)**: Packaged the React client and Express backend into a standalone Electron desktop application with an embedded loopback server (`127.0.0.1`) and zero native addons.
+- **In-App Updater (Full UI)**: Added an update button in the sidebar (between Connections and Logout) with manual update checks, a multi-version skipped changelog viewer, automatic download and install on Windows/Linux (`electron-updater`), and direct `.dmg` download on macOS.
+- **Multi-OS GitHub Actions Release Pipeline**: Added `.github/workflows/release.yml` to build and publish macOS (`.dmg`, `.zip`), Windows (`.exe`), and Linux (`.AppImage`) installers with SHA-256 checksums and extracted release notes on tag push.
+- **Centralized Release Script (`npm run release`)**: Added `scripts/release.mjs` to validate `CHANGELOG.md`, sync versions across all packages, run builds, commit, and tag releases from a single command.
+- **Fork UI & Navigation Enhancements**: Added file details modal with S3 URI copy, folder-scoped search with path context, folder item count (including on-demand count for paginated folders), partial client-side sort indicator with cancellable load-all, copy connection action with server-side credential reuse, and sort direction icons with a type column and full timestamp tooltips.
+
+### Changed
+- **Personal Desktop Project Direction**: Reset versioning to `0.1.0` for early-stage desktop development and removed upstream GitHub icon links from the UI.
+- **Security Hardening**: Hardened authentication, proxy headers, Content Security Policy (CSP), and dependencies.
+
+### Fixed
+- **Virtual Scroll**: Eliminated virtual scroll clipping and blank rows during scrolling.
+- **Bucket Validation**: Preserved underscores and dots when creating path-style buckets.
+- **PDF Preview**: Fixed blank PDF preview while verifying `%PDF-` magic bytes.
+- **S3 Delete Compatibility**: Attached `Content-MD5` header on `DeleteObjectsCommand` for S3-compatible providers.
+
+## [Upstream Base] - subratomandal/s3explorer
+
+Inherited core capabilities from the original [subratomandal/s3explorer](https://github.com/subratomandal/s3explorer) web application:
+
+- **Multi-Provider S3 Support**: Works with AWS S3, Cloudflare R2, Google Cloud Storage, MinIO, DigitalOcean Spaces, Railway Buckets, Garage, Ceph RGW, SeaweedFS, and other S3-compatible APIs.
+- **Encrypted Connection Storage**: Stores S3 credentials locally using AES-256-GCM encryption backed by SQLite.
+- **Bucket & Object Management**: Create/delete buckets, navigate folders, upload via drag-and-drop with progress tracking, download files or zipped folders, rename/delete objects, and batch operations.
+- **File Previews & Productivity**: Built-in preview modal for images, text/code, PDF, audio, and video; command palette; context menus; dark and light themes.
+- **Self-Hosted Web & Container Deployment**: Express + React architecture with Docker and Railway deployment support.

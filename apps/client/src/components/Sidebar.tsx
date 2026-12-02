@@ -1,6 +1,6 @@
 import { useState, useMemo, useCallback, useEffect } from 'react';
-import { Database, Plus, Trash2, Copy, Check, Settings, LogOut, Sun, Moon, PanelLeftClose, PanelLeft, X } from 'lucide-react';
-import type { Bucket } from '../types';
+import { Database, Plus, Trash2, Copy, Check, Settings, LogOut, Sun, Moon, PanelLeftClose, PanelLeft, X, RefreshCw, ArrowDownCircle } from 'lucide-react';
+import type { Bucket, DesktopUpdateState } from '../types';
 import { useDebounce } from '../hooks/useDebounce';
 import { UI_DELAYS } from '../constants';
 
@@ -23,6 +23,8 @@ interface SidebarProps {
     onCloseSidebar: () => void;
     onNavigateHome: () => void;
     onOpenConnections?: () => void;
+    updateState?: DesktopUpdateState | null;
+    onOpenUpdateModal?: () => void;
     onLogout?: () => void;
 }
 
@@ -48,6 +50,8 @@ export function Sidebar({
     onCloseSidebar,
     onNavigateHome,
     onOpenConnections,
+    updateState,
+    onOpenUpdateModal,
     onLogout,
 }: SidebarProps) {
     const [copiedBucket, setCopiedBucket] = useState<string | null>(null);
@@ -186,6 +190,39 @@ export function Sidebar({
                         <span className="flex-1 truncate text-left">{activeConnectionName || 'Connections'}</span>
                     </button>
                 )}
+                {onOpenUpdateModal && (
+                    <button
+                        onClick={onOpenUpdateModal}
+                        className={`w-full flex items-center gap-2 h-8 px-2.5 text-xs transition-colors cursor-pointer ${
+                            updateState?.status === 'available' || updateState?.status === 'downloaded'
+                                ? 'text-accent-pink hover:text-accent-pink/80 font-medium'
+                                : 'text-foreground-muted hover:text-foreground'
+                        }`}
+                        tabIndex={collapsed ? -1 : 0}
+                    >
+                        {updateState?.status === 'checking' || updateState?.status === 'downloading' ? (
+                            <RefreshCw className="w-3.5 h-3.5 flex-shrink-0 animate-spin" />
+                        ) : updateState?.status === 'available' || updateState?.status === 'downloaded' ? (
+                            <ArrowDownCircle className="w-3.5 h-3.5 flex-shrink-0" />
+                        ) : (
+                            <RefreshCw className="w-3.5 h-3.5 flex-shrink-0" />
+                        )}
+                        <span className="flex-1 truncate text-left">
+                            {updateState?.status === 'available' && updateState.latestVersion
+                                ? `Update v${updateState.latestVersion}`
+                                : updateState?.status === 'downloaded'
+                                  ? 'Restart to Update'
+                                  : updateState?.status === 'downloading'
+                                    ? `Updating… ${updateState.progress?.percent ?? 0}%`
+                                    : updateState?.status === 'checking'
+                                      ? 'Checking updates…'
+                                      : 'Check for Updates'}
+                        </span>
+                        {updateState?.currentVersion && updateState.status !== 'available' && updateState.status !== 'downloaded' && (
+                            <span className="text-[10px] font-mono text-foreground-muted">v{updateState.currentVersion}</span>
+                        )}
+                    </button>
+                )}
                 {onLogout && (
                     <button onClick={onLogout} className="w-full flex items-center gap-2 h-8 px-2.5 text-foreground-muted hover:text-accent-red text-xs transition-colors cursor-pointer" tabIndex={collapsed ? -1 : 0}>
                         <LogOut className="w-3.5 h-3.5 flex-shrink-0" />
@@ -233,6 +270,35 @@ export function Sidebar({
             {onOpenConnections && (
                 <button onClick={onOpenConnections} className="w-8 h-8 flex items-center justify-center text-foreground-muted hover:text-foreground transition-colors flex-shrink-0" aria-label="Connections" title={activeConnectionName || 'Connections'}>
                     <Settings className="w-3.5 h-3.5" />
+                </button>
+            )}
+            {onOpenUpdateModal && (
+                <button
+                    onClick={onOpenUpdateModal}
+                    className={`relative w-8 h-8 flex items-center justify-center transition-colors flex-shrink-0 ${
+                        updateState?.status === 'available' || updateState?.status === 'downloaded'
+                            ? 'text-accent-pink hover:text-accent-pink/80'
+                            : 'text-foreground-muted hover:text-foreground'
+                    }`}
+                    aria-label="Check for Updates"
+                    title={
+                        updateState?.status === 'available' && updateState.latestVersion
+                            ? `Update available: v${updateState.latestVersion}`
+                            : updateState?.status === 'downloaded'
+                              ? 'Restart to install update'
+                              : 'Check for Updates'
+                    }
+                >
+                    {updateState?.status === 'checking' || updateState?.status === 'downloading' ? (
+                        <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                    ) : updateState?.status === 'available' || updateState?.status === 'downloaded' ? (
+                        <>
+                            <ArrowDownCircle className="w-3.5 h-3.5" />
+                            <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-accent-pink" />
+                        </>
+                    ) : (
+                        <RefreshCw className="w-3.5 h-3.5" />
+                    )}
                 </button>
             )}
             {onLogout && (

@@ -15,7 +15,11 @@ const stagedServerDir = path.join(distDir, 'server');
 const stagedPublicDir = path.join(distDir, 'public');
 
 function run(cmd, args, cwd) {
-  execFileSync(cmd, args, { cwd, stdio: 'inherit' });
+  execFileSync(cmd, args, {
+    cwd,
+    stdio: 'inherit',
+    shell: process.platform === 'win32',
+  });
 }
 
 run('npm', ['run', 'build'], clientDir);

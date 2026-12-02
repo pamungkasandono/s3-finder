@@ -32,3 +32,57 @@ export interface CommandAction {
 
 export type SortField = 'name' | 'size' | 'lastModified';
 export type SortDirection = 'asc' | 'desc';
+
+export interface DesktopChangelogEntry {
+  version: string;
+  date?: string;
+  body: string;
+}
+
+export type DesktopUpdateStatus =
+  | 'idle'
+  | 'checking'
+  | 'available'
+  | 'up-to-date'
+  | 'downloading'
+  | 'downloaded'
+  | 'error';
+
+export interface DesktopUpdateProgress {
+  percent: number;
+  transferred: number;
+  total: number;
+  bytesPerSecond: number;
+}
+
+export interface DesktopUpdateState {
+  status: DesktopUpdateStatus;
+  currentVersion: string;
+  latestVersion?: string;
+  releaseUrl?: string;
+  downloadUrl?: string;
+  changelog: DesktopChangelogEntry[];
+  canAutoInstall: boolean;
+  progress?: DesktopUpdateProgress;
+  error?: string;
+  checkedAt?: string;
+}
+
+export interface DesktopUpdaterAPI {
+  getState: () => Promise<DesktopUpdateState>;
+  checkForUpdates: () => Promise<DesktopUpdateState>;
+  downloadUpdate: () => Promise<DesktopUpdateState>;
+  installUpdate: () => Promise<void>;
+  openReleasePage: () => Promise<void>;
+  onStateChange: (callback: (state: DesktopUpdateState) => void) => () => void;
+}
+
+declare global {
+  interface Window {
+    s3ExplorerDesktop?: {
+      isDesktop: boolean;
+      platform: string;
+      updater?: DesktopUpdaterAPI;
+    };
+  }
+}

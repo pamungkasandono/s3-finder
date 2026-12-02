@@ -1,0 +1,170 @@
+name: Release Desktop App
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Verify package versions match tag
+        run: |
+          node -e '
+            const fs = require("fs");
+            const tagVer = process.env.GITHUB_REF_NAME.replace(/^v/, "");
+            const files = [
+              "package.json",
+              "apps/client/package.json",
+              "apps/server/package.json",
+              "apps/desktop/package.json",
+              "apps/desktop/app/package.json"
+            ];
+            for (const f of files) {
+              const v = JSON.parse(fs.readFileSync(f, "utf8")).version;
+              if (v !== tagVer) {
+                console.error(`${f} version (${v}) does not match tag (${tagVer})`);
+                process.exit(1);
+              }
+            }
+          '
+
+      - name: Extract release notes from CHANGELOG.md
+        run: |
+          node -e '
+            const fs = require("fs");
+            const ver = process.env.GITHUB_REF_NAME.replace(/^v/, "");
+            const lines = fs.readFileSync("CHANGELOG.md", "utf8").split(/\r?\n/);
+            const headerRe = new RegExp(`^##\\s+\\[${ver.replace(/\./g, "\\.")}\\](?:\\s|$)`);
+            let capturing = false;
+            const out = [];
+            for (const line of lines) {
+              if (!capturing) {
+                if (headerRe.test(line)) capturing = true;
+                continue;
+              }
+              if (/^##\s+\[/.test(line)) break;
+              out.push(line);
+            }
+            const body = out.join("\n").trim();
+            if (!body) {
+              console.error(`Missing or empty CHANGELOG.md section for ${ver}`);
+              process.exit(1);
+            }
+            fs.writeFileSync("release-notes.md", body + "\n");
+          '
+
+      - name: Create draft GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
+            gh release edit "${GITHUB_REF_NAME}" \
+              --title "S3 Explorer ${GITHUB_REF_NAME}" \
+              --notes-file release-notes.md
+          else
+            gh release create "${GITHUB_REF_NAME}" \
+              --draft \
+              --title "S3 Explorer ${GITHUB_REF_NAME}" \
+              --notes-file release-notes.md
+          fi
+
+  build:
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            platform: mac
+            flag: --mac
+          - os: windows-latest
+            platform: win
+            flag: --win
+          - os: ubuntu-latest
+            platform: linux
+            flag: --linux
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        shell: bash
+        run: |
+          (cd apps/client && npm ci)
+          (cd apps/server && npm ci)
+          (cd apps/desktop && npm ci)
+          (cd apps/desktop/app && npm ci --omit=dev)
+
+      - name: Generate macOS icons
+        if: matrix.platform == 'mac'
+        working-directory: apps/desktop
+        run: npm run icons
+
+      - name: Stage and package Electron app
+        shell: bash
+        working-directory: apps/desktop
+        run: |
+          npm run stage
+          npx electron-builder ${{ matrix.flag }} --publish never
+
+      - name: Collect release assets
+        shell: bash
+        run: |
+          mkdir -p dist-assets
+          shopt -s nullglob
+          for f in apps/desktop/release/*.dmg apps/desktop/release/*.zip apps/desktop/release/*.exe apps/desktop/release/*.AppImage apps/desktop/release/*.blockmap apps/desktop/release/latest*.yml; do
+            cp "$f" dist-assets/
+          done
+          ls -lh dist-assets
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.platform }}
+          path: dist-assets/*
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Generate SHA-256 checksums
+        working-directory: artifacts
+        run: |
+          shopt -s nullglob
+          installers=(*.dmg *.zip *.exe *.AppImage)
+          sha256sum "${installers[@]}" > checksums.txt
+          cat checksums.txt
+
+      - name: Upload assets and publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release upload "${GITHUB_REF_NAME}" artifacts/* --clobber
+          gh release edit "${GITHUB_REF_NAME}" --draft=false --latest
