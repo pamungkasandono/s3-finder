@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-02
+
 ### Added
 - **Collapsible Object Inspector Panel (`InspectorPanel`)**: Single-clicking any file or folder opens a right-side inspector with S3 URI/Key copy, metadata, Content-Type, custom headers, and 1-click actions (Preview/Open, Download, Rename, Delete).
 - **Quick Connection Switcher & Breadcrumb S3 Path Copy**: Added a 1-click connection switcher dropdown at the top of the sidebar and a copy `s3://` path button next to full-width header breadcrumbs.
@@ -15,10 +17,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Table Keyboard Navigation**: Added `ArrowUp`/`ArrowDown` row navigation, `Enter` open/preview, `Backspace` parent folder, `F2` rename, `Delete`, `Escape`, and `Ctrl/Cmd+A` select all.
 
 ### Changed
+- **Rebrand to S3 Finder**: Renamed UI labels, Electron desktop metadata (`productName: "S3 Finder"`, `appId: "com.s3finder.desktop"`), installer artifact patterns (`S3-Finder-*`), preload bridge (`s3FinderDesktop`), localStorage keys, SQLite database (`s3finder.db`), Docker container names, and icon source (`icon/s3Finder.png`) to **S3 Finder** (fresh local database without legacy migration).
 - **Monozukuri Visual & Ergonomic Refinement**: Aligned sidebar and header heights (`48px`), switched to a neutral slate/indigo developer palette, restored thin scrollbars, unified vector icons and `rounded-md` controls, right-aligned numeric table columns, and removed hover spin/glow gimmicks.
 - **Click-to-Inspect & Double-Click-to-Preview**: Suppressed browser right-click context menus globally (outside text inputs) in favor of single-click inspection, double-click open/preview, and the row `...` action menu.
 
 ### Fixed
+- **Auto-Updater Repository Reference**: Updated `electron-builder` publish config and in-app updater (`apps/desktop/src/updater.ts`) to point to `pamungkasandono/s3-finder`.
 - **Update Modal Layout**: Fixed awkward version badge wrapping in `UpdateModal` so current/available versions and action buttons align cleanly.
 - **Context Menu Viewport Clamping**: Measured actual menu dimensions before positioning and added `Escape` key dismissal.
 - **Upload Progress Label**: Displayed the active file name or file count during uploads.

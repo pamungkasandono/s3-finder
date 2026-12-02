@@ -1,12 +1,12 @@
-# S3 Explorer Desktop
+# S3 Finder Desktop
 
-A local-only desktop distribution of **S3 Explorer** powered by Electron, targeting **macOS** and **Windows**. It runs the Express backend and React UI completely locally on `127.0.0.1`, storing your encrypted S3 credentials and SQLite database directly on your machine.
+A local-only desktop distribution of **S3 Finder** powered by Electron, targeting **macOS** and **Windows**. It runs the Express backend and React UI completely locally on `127.0.0.1`, storing your encrypted S3 credentials and SQLite database directly on your machine.
 
 ---
 
 ## Architecture & Key Improvements
 
-To make S3 Explorer easy to build cross-platform without C++ toolchains or native rebuild headaches, the desktop integration includes the following architectural improvements:
+To make S3 Finder easy to build cross-platform without C++ toolchains or native rebuild headaches, the desktop integration includes the following architectural improvements:
 
 1. **Zero C++ Native Addons**
    - **SQLite (`node:sqlite`):** Replaced `better-sqlite3` with Node.js / Electron built-in `DatabaseSync` (`node:sqlite`), using explicit `BEGIN` / `COMMIT` / `ROLLBACK` transactions and WAL mode (`PRAGMA journal_mode = WAL`).
@@ -59,7 +59,7 @@ To make S3 Explorer easy to build cross-platform without C++ toolchains or nativ
 
 ## App Icons
 
-- Source image: `icon/s3explorer.png` (recommended: `1024×1024` PNG with ~10% padding for macOS Dock proportions).
+- Source image: `icon/s3Finder.png` (recommended: `1024×1024` PNG with ~10% padding for macOS Dock proportions).
 - On **macOS**, regenerate `apps/desktop/build/icon.png` (`1024×1024` PNG) and `apps/desktop/build/icon.icns` by running:
 
   ```bash
@@ -86,8 +86,8 @@ Run these commands from the repository root:
   ```
 
 Generated installers are written to `apps/desktop/release/`:
-- `S3 Explorer-<version>-arm64.dmg`
-- `S3 Explorer Setup <version>.exe`
+- `S3-Finder-<version>-arm64.dmg`
+- `S3-Finder-Setup-<version>.exe`
 
 ### Adding Intel Mac (`x64`) Support
 
@@ -110,7 +110,7 @@ The default configuration produces **unsigned** installers so no paid Apple Deve
 
 - **macOS (`identity: null`):** When transferring the `.dmg` to another Mac, macOS Gatekeeper may warn about an unidentified developer. Allow it via **System Settings → Privacy & Security → Open Anyway**, or run:
   ```bash
-  xattr -cr "/Applications/S3 Explorer.app"
+  xattr -cr "/Applications/S3 Finder.app"
   ```
 - **Windows (`signAndEditExecutable: false`):**
   - Windows Defender SmartScreen may show *"Windows protected your PC"* on first run — click **More info → Run anyway**.
@@ -121,24 +121,24 @@ The default configuration produces **unsigned** installers so no paid Apple Deve
 ## Installation & Local Data Storage
 
 ### Installing
-- **macOS:** Open `S3 Explorer-<version>-arm64.dmg` and drag **S3 Explorer** to **Applications**.
-- **Windows:** Run `S3 Explorer Setup <version>.exe` and follow the installation wizard.
+- **macOS:** Open `S3-Finder-<version>-arm64.dmg` and drag **S3 Finder** to **Applications**.
+- **Windows:** Run `S3-Finder-Setup-<version>.exe` and follow the installation wizard.
 
 ### Where Data Is Stored
 
 All local state is saved inside the OS application data directory (`app.getPath('userData')/data`):
 
-- **macOS:** `~/Library/Application Support/S3 Explorer/data/`
-- **Windows:** `%APPDATA%\S3 Explorer\data\`
+- **macOS:** `~/Library/Application Support/S3 Finder/data/`
+- **Windows:** `%APPDATA%\S3 Finder\data\`
 
 Contents of `data/`:
-- `s3explorer.db` (plus `-wal` / `-shm` while running) — hashed admin password, sessions, `session_secret`, and encrypted S3 connections
+- `s3finder.db` (plus `-wal` / `-shm` while running) — hashed admin password, sessions, `session_secret`, and encrypted S3 connections
 - `encryption.key` — AES-256-GCM key used to encrypt/decrypt stored S3 credentials
 - `tmp-uploads/` — temporary upload staging directory
 
 ### Backup & Password Reset
-- **Backup / Migration:** Copy **both** `s3explorer.db` and `encryption.key` together. S3 credentials stored in the database cannot be decrypted without `encryption.key`.
-- **Reset Admin Password:** Quit **S3 Explorer** completely and delete the `data/` folder above. On next launch, the app will open the first-run Setup screen.
+- **Backup / Migration:** Copy **both** `s3finder.db` and `encryption.key` together. S3 credentials stored in the database cannot be decrypted without `encryption.key`.
+- **Reset Admin Password:** Quit **S3 Finder** completely and delete the `data/` folder above. On next launch, the app will open the first-run Setup screen.
 
 ---
 

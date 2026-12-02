@@ -69,7 +69,7 @@ export function WelcomeMessage({ onConfigure }: WelcomeMessageProps) {
           {/* Right padding keeps the title clear of the absolutely positioned dismiss button */}
           <div className="flex-1 min-w-0 pr-6">
             <h4 className="text-sm font-medium text-foreground group-hover:text-accent-purple transition-colors truncate">
-              Welcome to S3 Explorer
+              Welcome to S3 Finder
             </h4>
             <p className="text-xs text-foreground-muted mt-0.5">
               Click to configure your connection

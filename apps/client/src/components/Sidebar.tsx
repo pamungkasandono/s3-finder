@@ -130,8 +130,8 @@ export function Sidebar({
             {/* Header (h-12 aligned with main Header) */}
             <div className="h-12 flex items-center justify-between pl-3.5 pr-1.5 border-b border-border flex-shrink-0">
                 <div className="flex items-center gap-2 cursor-pointer transition-opacity hover:opacity-80" onClick={onNavigateHome} role="button" tabIndex={collapsed ? -1 : 0} onKeyDown={(e) => e.key === 'Enter' && onNavigateHome()}>
-                    <img src="/logo.svg" alt="S3 Explorer logo" className="w-5 h-5 logo-spin logo-themed" />
-                    <span className="font-semibold text-sm whitespace-nowrap">S3 Explorer</span>
+                    <img src="/logo.svg" alt="S3 Finder logo" className="w-5 h-5 logo-spin logo-themed" />
+                    <span className="font-semibold text-sm whitespace-nowrap">S3 Finder</span>
                 </div>
                 <div className="flex items-center">
                     <button onClick={onToggleTheme} className="p-2 text-foreground-muted hover:text-foreground transition-colors rounded-md" tabIndex={collapsed ? -1 : 0} aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`} title={theme === 'dark' ? 'Light theme' : 'Dark theme'}>
@@ -335,8 +335,8 @@ export function Sidebar({
             <button onClick={onToggleCollapse} className="w-8 h-8 flex items-center justify-center text-foreground-muted hover:text-foreground transition-colors flex-shrink-0 rounded-md" aria-label="Expand sidebar" title="Expand sidebar">
                 <PanelLeft className="w-4 h-4" />
             </button>
-            <button onClick={onNavigateHome} className="w-8 h-8 flex items-center justify-center my-0.5 flex-shrink-0" aria-label="Home" title="S3 Explorer">
-                <img src="/logo.svg" alt="S3 Explorer" className="w-5 h-5 logo-themed" />
+            <button onClick={onNavigateHome} className="w-8 h-8 flex items-center justify-center my-0.5 flex-shrink-0" aria-label="Home" title="S3 Finder">
+                <img src="/logo.svg" alt="S3 Finder" className="w-5 h-5 logo-themed" />
             </button>
             {!pinnedBucket && (
                 <button onClick={onNewBucket} className="w-8 h-8 flex items-center justify-center text-foreground-muted hover:text-foreground transition-colors flex-shrink-0 rounded-md" aria-label="Create bucket" title="Create bucket">

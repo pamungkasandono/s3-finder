@@ -2,7 +2,7 @@ services:
   # Local MinIO for development
   minio:
     image: minio/minio:latest
-    container_name: s3explorer-minio
+    container_name: s3finder-minio
     ports:
       - "9000:9000"
       - "9001:9001"
@@ -20,7 +20,7 @@ services:
 
   app:
     build: .
-    container_name: s3explorer
+    container_name: s3finder
     ports:
       - "3000:3000"
     environment:

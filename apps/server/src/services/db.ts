@@ -4,7 +4,7 @@ import fs from 'fs';
 import session from 'express-session';
 
 const DATA_DIR = process.env.DATA_DIR || '/data';
-const DB_PATH = path.join(DATA_DIR, 's3explorer.db');
+const DB_PATH = path.join(DATA_DIR, 's3finder.db');
 
 // Ensure data directory exists and is writable. Managed volumes (Railway, Fly, etc.)
 // are mounted root:root, so a non-root process would otherwise die with a cryptic
@@ -18,7 +18,7 @@ try {
   const uid = typeof process.getuid === 'function' ? process.getuid() : 'unknown';
   console.error(
     `DATA_DIR "${DATA_DIR}" is not writable by uid ${uid} (${err.code || err.message}).\n` +
-    `S3 Explorer stores its SQLite database and encryption key there. To fix:\n` +
+    `S3 Finder stores its SQLite database and encryption key there. To fix:\n` +
     `  - Docker: start the image with its default entrypoint so it can fix volume ownership, or chown the mount to uid 1000.\n` +
     `  - Railway: remove any custom start command (it bypasses the entrypoint), or set RAILWAY_RUN_UID=0.\n` +
     `  - Or point DATA_DIR at a writable directory.`

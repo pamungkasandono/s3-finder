@@ -1,6 +1,6 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
-contextBridge.exposeInMainWorld('s3ExplorerDesktop', {
+contextBridge.exposeInMainWorld('s3FinderDesktop', {
   isDesktop: true,
   platform: process.platform,
   updater: {
