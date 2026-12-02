@@ -8,6 +8,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-02
+
+### Fixed
+- **Windows Startup Flash**: Created the desktop `BrowserWindow` with `show: false` and revealed it on `ready-to-show` so Windows renders the dark loading screen directly without white or black flash frames.
+
 ## [0.1.0] - 2026-12-02
 
 ### Added
