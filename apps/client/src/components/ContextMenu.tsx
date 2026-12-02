@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 interface ContextMenuProps {
     x: number;
@@ -9,6 +9,7 @@ interface ContextMenuProps {
 
 export function ContextMenu({ x, y, onClose, children }: ContextMenuProps) {
     const ref = useRef<HTMLDivElement>(null);
+    const [pos, setPos] = useState({ left: x, top: y });
 
     useEffect(() => {
         const handleClick = (e: MouseEvent) => {
@@ -16,18 +17,34 @@ export function ContextMenu({ x, y, onClose, children }: ContextMenuProps) {
                 onClose();
             }
         };
+        const handleKeyDown = (e: KeyboardEvent) => {
+            if (e.key === 'Escape') onClose();
+        };
         window.addEventListener('mousedown', handleClick);
-        return () => window.removeEventListener('mousedown', handleClick);
+        window.addEventListener('keydown', handleKeyDown);
+        return () => {
+            window.removeEventListener('mousedown', handleClick);
+            window.removeEventListener('keydown', handleKeyDown);
+        };
     }, [onClose]);
 
-    const adjustedX = Math.min(x, window.innerWidth - 180);
-    const adjustedY = Math.min(y, window.innerHeight - 160);
+    useLayoutEffect(() => {
+        const el = ref.current;
+        if (!el) return;
+        const pad = 8;
+        const maxLeft = Math.max(pad, window.innerWidth - el.offsetWidth - pad);
+        const maxTop = Math.max(pad, window.innerHeight - el.offsetHeight - pad);
+        setPos({
+            left: Math.min(Math.max(pad, x), maxLeft),
+            top: Math.min(Math.max(pad, y), maxTop),
+        });
+    }, [x, y]);
 
     return (
         <div
             ref={ref}
-            className="fixed z-50 card py-1 min-w-[150px] context-menu"
-            style={{ left: adjustedX, top: adjustedY }}
+            className="fixed z-50 card py-1 min-w-[160px] shadow-xl context-menu"
+            style={{ left: pos.left, top: pos.top }}
             role="menu"
             aria-label="Context menu"
         >

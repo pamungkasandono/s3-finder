@@ -10,6 +10,9 @@ interface FileTableProps {
     objects: S3Object[];
     loading: boolean;
     selectedKeys: Set<string>;
+    focusedKey?: string | null;
+    onRowClick?: (obj: S3Object) => void;
+    onRowDoubleClick?: (obj: S3Object) => void;
     onNavigate: (obj: S3Object) => void;
     onContextMenu: (e: React.MouseEvent, obj: S3Object) => void;
     onSelect: (key: string, selected: boolean) => void;
@@ -29,6 +32,9 @@ interface FileTableProps {
 export interface RowData {
     objects: S3Object[];
     selectedKeys: Set<string>;
+    focusedKey?: string | null;
+    onRowClick?: (obj: S3Object) => void;
+    onRowDoubleClick?: (obj: S3Object) => void;
     onNavigate: (obj: S3Object) => void;
     onContextMenu: (e: React.MouseEvent, obj: S3Object) => void;
     onItemSelect: (index: number, key: string, isCurrentlySelected: boolean) => void;
@@ -70,8 +76,13 @@ export function areRowPropsEqual(prev: RowProps, next: RowProps): boolean {
     if (key !== undefined && prev.data.selectedKeys.has(key) !== next.data.selectedKeys.has(key)) {
         return false;
     }
+    if ((prev.data.focusedKey === key) !== (next.data.focusedKey === key)) {
+        return false;
+    }
 
     return (
+        prev.data.onRowClick === next.data.onRowClick &&
+        prev.data.onRowDoubleClick === next.data.onRowDoubleClick &&
         prev.data.onNavigate === next.data.onNavigate &&
         prev.data.onContextMenu === next.data.onContextMenu &&
         prev.data.onItemSelect === next.data.onItemSelect &&
@@ -84,7 +95,8 @@ function SelectCheckbox({ checked, onChange, ariaLabel }: { checked: boolean; on
     return (
         <button
             onClick={(e) => { e.stopPropagation(); onChange(); }}
-            className={`w-5 h-5 rounded-full border flex items-center justify-center flex-shrink-0 transition-colors ${checked
+            onDoubleClick={(e) => e.stopPropagation()}
+            className={`w-4 h-4 rounded border flex items-center justify-center flex-shrink-0 transition-colors ${checked
                 ? 'bg-accent-purple border-accent-purple text-white'
                 : 'border-border hover:border-foreground-muted'
                 }`}
@@ -121,26 +133,37 @@ function SortButton({ field, label, sortField, sortDirection, onSort, className 
 }
 
 const FileRow = memo(({ index, style, data }: RowProps) => {
-    const { objects, selectedKeys, onNavigate, onContextMenu, onItemSelect, showPath, onNavigateToFolder } = data;
+    const { objects, selectedKeys, focusedKey, onRowClick, onRowDoubleClick, onNavigate, onContextMenu, onItemSelect, showPath, onNavigateToFolder } = data;
     const obj = objects[index];
     if (!obj) return null;
 
     const fileName = getFileName(obj.key);
     const parentPath = showPath ? getParentPrefix(obj.key) : '';
     const isSelected = selectedKeys.has(obj.key);
+    const isFocused = focusedKey === obj.key;
 
     return (
         <div
             style={style}
-            className={`file-row group flex items-center border-b border-border transition-colors duration-75 ${obj.isFolder ? 'is-folder cursor-pointer' : ''} ${isSelected ? 'bg-accent-purple/10 hover:bg-accent-purple/15' : 'hover:bg-background-hover'}`}
-            onContextMenu={e => onContextMenu(e, obj)}
-            onClick={() => obj.isFolder && onNavigate(obj)}
-            onKeyDown={(e) => obj.isFolder && e.key === 'Enter' && onNavigate(obj)}
-            tabIndex={obj.isFolder ? 0 : -1}
+            className={`file-row group flex items-center border-b border-border transition-colors duration-75 cursor-pointer ${obj.isFolder ? 'is-folder' : ''} ${
+                isSelected
+                    ? 'bg-accent-purple/10 hover:bg-accent-purple/15'
+                    : isFocused
+                      ? 'bg-background-hover/80'
+                      : 'hover:bg-background-hover'
+            }`}
+            onClick={() => (onRowClick ? onRowClick(obj) : obj.isFolder && onNavigate(obj))}
+            onDoubleClick={() => (onRowDoubleClick ? onRowDoubleClick(obj) : obj.isFolder && onNavigate(obj))}
+            onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                    onRowDoubleClick ? onRowDoubleClick(obj) : obj.isFolder && onNavigate(obj);
+                }
+            }}
+            tabIndex={0}
             role="row"
             aria-rowindex={index + 1}
             aria-label={obj.isFolder ? `Folder: ${fileName}` : `File: ${fileName}`}
-            aria-selected={isSelected}
+            aria-selected={isSelected || isFocused}
         >
             {/* Checkbox column */}
             <div className="w-10 flex items-center justify-center pl-2 flex-shrink-0" role="gridcell">
@@ -174,19 +197,18 @@ const FileRow = memo(({ index, style, data }: RowProps) => {
             </div>
 
             {/* Type column */}
-            <div className="w-[76px] hidden lg:flex items-center justify-center text-foreground-muted text-[11px] px-2 flex-shrink-0" role="gridcell">
+            <div className="w-20 hidden lg:flex items-center justify-start text-foreground-muted text-[11px] px-2 flex-shrink-0" role="gridcell">
                 <span className="truncate">{getFileTypeLabel(obj.key, obj.isFolder)}</span>
             </div>
 
             {/* Size column */}
-            <div className="w-[72px] hidden sm:flex items-center justify-center text-foreground-muted text-xs px-2 flex-shrink-0" style={{ fontVariantNumeric: 'tabular-nums' }} role="gridcell">
+            <div className="w-24 hidden sm:flex items-center justify-end text-foreground-muted text-xs px-2 flex-shrink-0 tabular-nums" role="gridcell">
                 {obj.isFolder ? '—' : formatBytes(obj.size)}
             </div>
 
             {/* Modified column */}
             <div
-                className="w-[88px] hidden md:flex items-center justify-center text-foreground-muted text-xs px-2 flex-shrink-0"
-                style={{ fontVariantNumeric: 'tabular-nums' }}
+                className="w-32 hidden md:flex items-center justify-end text-foreground-muted text-xs px-2 flex-shrink-0 tabular-nums"
                 title={!obj.isFolder && obj.lastModified ? new Date(obj.lastModified).toLocaleString() : undefined}
                 role="gridcell"
             >
@@ -194,16 +216,17 @@ const FileRow = memo(({ index, style, data }: RowProps) => {
             </div>
 
             {/* Actions column */}
-            <div className="min-w-[3rem] sm:w-14 flex items-center justify-end pr-2 flex-shrink-0" role="gridcell">
+            <div className="min-w-[3rem] sm:w-12 flex items-center justify-end pr-2 flex-shrink-0" role="gridcell">
                 {/* Size on mobile */}
                 {!obj.isFolder && (
-                    <span className="text-xs text-foreground-muted sm:hidden mr-1 whitespace-nowrap" style={{ fontVariantNumeric: 'tabular-nums' }}>
+                    <span className="text-xs text-foreground-muted sm:hidden mr-1 whitespace-nowrap tabular-nums">
                         {formatBytes(obj.size)}
                     </span>
                 )}
                 <button
                     onClick={e => { e.stopPropagation(); onContextMenu(e, obj); }}
-                    className="btn btn-ghost btn-icon w-8 h-8 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 transition-opacity"
+                    onDoubleClick={e => e.stopPropagation()}
+                    className="btn btn-ghost btn-icon w-7 h-7 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 transition-opacity"
                     aria-label={`More options for ${fileName}`}
                     aria-haspopup="menu"
                 >
@@ -220,6 +243,9 @@ export function FileTable({
     objects,
     loading,
     selectedKeys,
+    focusedKey,
+    onRowClick,
+    onRowDoubleClick,
     onNavigate,
     onContextMenu,
     onSelect,
@@ -312,12 +338,15 @@ export function FileTable({
     const itemData = useMemo<RowData>(() => ({
         objects,
         selectedKeys,
+        focusedKey,
+        onRowClick,
+        onRowDoubleClick,
         onNavigate,
         onContextMenu,
         onItemSelect: handleItemSelect,
         showPath,
         onNavigateToFolder,
-    }), [objects, selectedKeys, onNavigate, onContextMenu, handleItemSelect, showPath, onNavigateToFolder]);
+    }), [objects, selectedKeys, focusedKey, onRowClick, onRowDoubleClick, onNavigate, onContextMenu, handleItemSelect, showPath, onNavigateToFolder]);
 
     const handleItemsRendered = useCallback(({ visibleStopIndex }: ListOnItemsRenderedProps) => {
         if (hasMore && !loadingMore && onLoadMore && visibleStopIndex >= objects.length - PAGINATION.LOAD_MORE_THRESHOLD) {
@@ -365,16 +394,16 @@ export function FileTable({
                 <div className="flex-1 min-w-0 px-2 sm:px-3 py-2" role="columnheader">
                     <SortButton field="name" label="Name" {...sortProps} />
                 </div>
-                <div className="w-[76px] hidden lg:flex justify-center px-2 py-2 flex-shrink-0" role="columnheader">
+                <div className="w-20 hidden lg:flex justify-start px-2 py-2 flex-shrink-0" role="columnheader">
                     Type
                 </div>
-                <div className="w-[72px] hidden sm:flex justify-center px-2 py-2 flex-shrink-0" role="columnheader">
+                <div className="w-24 hidden sm:flex justify-end px-2 py-2 flex-shrink-0" role="columnheader">
                     <SortButton field="size" label="Size" {...sortProps} />
                 </div>
-                <div className="w-[88px] hidden md:flex justify-center px-2 py-2 flex-shrink-0" role="columnheader">
+                <div className="w-32 hidden md:flex justify-end px-2 py-2 flex-shrink-0" role="columnheader">
                     <SortButton field="lastModified" label="Modified" {...sortProps} />
                 </div>
-                <div className="w-12 sm:w-14 py-2 flex-shrink-0" role="columnheader"><span className="sr-only">Actions</span></div>
+                <div className="w-12 py-2 flex-shrink-0" role="columnheader"><span className="sr-only">Actions</span></div>
             </div>
 
             {/* Virtualized list */}

@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useRef, useMemo, lazy, Suspense } from 'react';
 import { useDropzone } from 'react-dropzone';
-import { Folder, FolderOpen, Database, Download, FolderArchive, Edit3, Trash2, Eye, Info, X } from 'lucide-react';
+import { Folder, FolderOpen, Database, Download, FolderArchive, Edit3, Trash2, Eye, Info, X, Search } from 'lucide-react';
 import * as api from './api';
 import type { Bucket, S3Object, ToastState, ContextMenuState, SortField, SortDirection, DesktopUpdateState } from './types';
 import { getFileName, getParentPrefix, isPreviewable, triggerDownload } from './utils/fileUtils';
@@ -10,6 +10,7 @@ import { useNetworkStatus } from './hooks/useNetworkStatus';
 import { Sidebar } from './components/Sidebar';
 import { Header } from './components/Header';
 import { FileTable } from './components/FileTable';
+import { InspectorPanel } from './components/InspectorPanel';
 import { EmptyState } from './components/EmptyState';
 import { Toast } from './components/Toast';
 import { ContextMenu, ContextMenuItem } from './components/ContextMenu';
@@ -41,6 +42,7 @@ export default function App() {
   const [checkingAuth, setCheckingAuth] = useState(true);
 
   // Connection state
+  const [connections, setConnections] = useState<Connection[]>([]);
   const [activeConnection, setActiveConnection] = useState<Connection | null>(null);
   const [showConnectionManager, setShowConnectionManager] = useState(false);
 
@@ -56,6 +58,8 @@ export default function App() {
   const [error, setError] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
+  const [uploadFileLabel, setUploadFileLabel] = useState<string | undefined>(undefined);
+  const [inspectedObject, setInspectedObject] = useState<S3Object | null>(null);
   // True while the server expands a zip selection; the browser's own download UI takes over after
   const [preparingZip, setPreparingZip] = useState(false);
   const [toast, setToast] = useState<ToastState | null>(null);
@@ -164,8 +168,12 @@ export default function App() {
 
   async function loadActiveConnection() {
     try {
-      const conn = await api.getActiveConnection();
+      const [conn, connList] = await Promise.all([
+        api.getActiveConnection(),
+        api.listConnections().catch(() => [] as Connection[]),
+      ]);
       setActiveConnection(conn);
+      setConnections(connList);
       if (conn) {
         if (conn.bucket) {
           // Single-bucket connection (e.g., GCS): skip listBuckets, auto-select
@@ -467,6 +475,9 @@ export default function App() {
     try {
       setUploading(true);
       setUploadProgress(0);
+      setUploadFileLabel(
+        acceptedFiles.length === 1 ? acceptedFiles[0].name : `${acceptedFiles.length} files`
+      );
 
       // Get existing file names in current folder to check for duplicates
       const existingNames = new Set(
@@ -490,6 +501,7 @@ export default function App() {
       setTimeout(() => {
         setUploading(false);
         setUploadProgress(0);
+        setUploadFileLabel(undefined);
         loadObjects();
         const msg = renamedCount > 0
           ? `${acceptedFiles.length} file${acceptedFiles.length > 1 ? 's' : ''} uploaded(${renamedCount} renamed)`
@@ -499,6 +511,7 @@ export default function App() {
     } catch (err: any) {
       setUploadProgress(0);
       setUploading(false);
+      setUploadFileLabel(undefined);
 
       // More specific error messages
       const errorMsg = err.code === 'NETWORK_ERROR'
@@ -873,8 +886,40 @@ export default function App() {
     setObjects([]);
     setSearchQuery('');
     setSearchResults(null);
+    setInspectedObject(null);
     loadActiveConnection();
   };
+
+  const handleSwitchConnection = useCallback(async (id: number) => {
+    try {
+      await api.activateConnection(id);
+      handleConnectionChange();
+    } catch (err: any) {
+      showToastMsg(err.message || 'Failed to switch connection', 'error');
+    }
+  }, []);
+
+  useEffect(() => {
+    setInspectedObject(null);
+  }, [selectedBucket, currentPath]);
+
+  // Suppress browser context menu globally except inside editable inputs
+  useEffect(() => {
+    const preventGlobalContextMenu = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      e.preventDefault();
+    };
+    window.addEventListener('contextmenu', preventGlobalContextMenu);
+    return () => window.removeEventListener('contextmenu', preventGlobalContextMenu);
+  }, []);
 
   const breadcrumbs = useMemo(() => currentPath.split('/').filter(Boolean), [currentPath]);
 
@@ -911,6 +956,139 @@ export default function App() {
     });
   }, [sourceObjects, sortField, sortDirection]);
 
+  const handleRowClick = useCallback((obj: S3Object) => {
+    setInspectedObject(obj);
+  }, []);
+
+  const handleRowDoubleClick = useCallback((obj: S3Object) => {
+    if (obj.isFolder) {
+      handleNavigate(obj);
+      return;
+    }
+    if (isPreviewable(obj.key)) {
+      setPreviewObject(obj);
+    } else {
+      handleDownload(obj);
+    }
+  }, [handleNavigate]);
+
+  // Keyboard navigation for file table (ArrowUp/Down, Enter, Backspace, F2, Delete, Escape, Ctrl/Cmd+A)
+  useEffect(() => {
+    const anyModalOpen = Boolean(
+      showNewBucket ||
+      showNewFolder ||
+      showRename ||
+      showDelete ||
+      showDeleteBucket ||
+      detailsObject ||
+      previewObject ||
+      batchPreviewObjects.length > 0 ||
+      showConnectionManager ||
+      showCommandPalette ||
+      showUpdateModal
+    );
+
+    const handleTableKeys = (e: KeyboardEvent) => {
+      if (!authenticated || !selectedBucket || anyModalOpen) return;
+      const activeEl = document.activeElement as HTMLElement | null;
+      if (
+        activeEl &&
+        (activeEl.tagName === 'INPUT' ||
+          activeEl.tagName === 'TEXTAREA' ||
+          activeEl.tagName === 'SELECT' ||
+          activeEl.isContentEditable)
+      ) {
+        return;
+      }
+
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'a') {
+        if (displayObjects.length > 0) {
+          e.preventDefault();
+          handleSelectAll(true);
+        }
+        return;
+      }
+
+      if (e.key === 'Escape') {
+        if (contextMenu) {
+          setContextMenu(null);
+        } else if (selectedKeys.size > 0) {
+          setSelectedKeys(new Set());
+        } else if (inspectedObject) {
+          setInspectedObject(null);
+        }
+        return;
+      }
+
+      if (e.key === 'Backspace' && currentPath) {
+        e.preventDefault();
+        handleGoBack();
+        return;
+      }
+
+      if (displayObjects.length === 0) return;
+
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        const curIdx = inspectedObject
+          ? displayObjects.findIndex(o => o.key === inspectedObject.key)
+          : -1;
+        const nextIdx =
+          e.key === 'ArrowDown'
+            ? Math.min(displayObjects.length - 1, curIdx + 1)
+            : curIdx <= 0
+              ? 0
+              : curIdx - 1;
+        setInspectedObject(displayObjects[nextIdx]);
+        return;
+      }
+
+      if (!inspectedObject) return;
+
+      if (e.key === 'Enter' && activeEl?.getAttribute('role') !== 'row') {
+        e.preventDefault();
+        handleRowDoubleClick(inspectedObject);
+      } else if (e.key === 'F2') {
+        e.preventDefault();
+        setNewName(getFileName(inspectedObject.key));
+        setShowRename(inspectedObject);
+      } else if (e.key === 'Delete') {
+        e.preventDefault();
+        if (selectedKeys.size > 1) {
+          handleBatchDelete();
+        } else if (selectedKeys.size === 1) {
+          const onlyKey = Array.from(selectedKeys)[0];
+          const target = displayObjects.find(o => o.key === onlyKey);
+          if (target) setShowDelete(target);
+        } else {
+          setShowDelete(inspectedObject);
+        }
+      }
+    };
+
+    window.addEventListener('keydown', handleTableKeys);
+    return () => window.removeEventListener('keydown', handleTableKeys);
+  }, [
+    authenticated,
+    selectedBucket,
+    currentPath,
+    displayObjects,
+    inspectedObject,
+    selectedKeys,
+    contextMenu,
+    showNewBucket,
+    showNewFolder,
+    showRename,
+    showDelete,
+    showDeleteBucket,
+    detailsObject,
+    previewObject,
+    batchPreviewObjects.length,
+    showConnectionManager,
+    showCommandPalette,
+    showUpdateModal,
+    handleRowDoubleClick,
+  ]);
   const isNonDefaultSort = sortField !== 'name' || sortDirection !== 'asc';
   const showPartialSortBanner = Boolean(
     selectedBucket &&
@@ -976,16 +1154,16 @@ export default function App() {
       <Sidebar
         buckets={buckets}
         selectedBucket={selectedBucket}
-        searchQuery={searchQuery}
         loading={loading}
         sidebarOpen={sidebarOpen}
         collapsed={sidebarCollapsed}
         onToggleCollapse={() => setSidebarCollapsed(c => !c)}
-        activeConnectionName={activeConnection?.name}
+        connections={connections}
+        activeConnection={activeConnection}
+        onSwitchConnection={handleSwitchConnection}
         pinnedBucket={activeConnection?.bucket ?? undefined}
         theme={theme}
         onToggleTheme={toggleTheme}
-        onSearchChange={setSearchQuery}
         onBucketSelect={(name) => { setSelectedBucket(name); setCurrentPath(''); setSidebarOpen(false); setSearchQuery(''); }}
         onNewBucket={() => { setNewName(''); setShowNewBucket(true); }}
         onDeleteBucket={(name) => setShowDeleteBucket(name)}
@@ -1015,47 +1193,67 @@ export default function App() {
         />
 
         <ErrorBanner error={error} onDismiss={() => setError(null)} />
-        <UploadProgress uploading={uploading} progress={uploadProgress} />
+        <UploadProgress uploading={uploading} progress={uploadProgress} fileLabel={uploadFileLabel} />
         <DropOverlay isDragActive={isDragActive} />
 
-        <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-          {selectedBucket && searchResults !== null && !searching && (
-            <div className="flex flex-wrap items-center justify-between gap-2 px-3 sm:px-4 py-2 border-b border-border bg-background-secondary/40 text-xs flex-shrink-0">
-              <div className="flex items-center gap-2 min-w-0">
-                <span className="text-foreground-secondary">
-                  {displayObjects.length}{searchTruncated ? '+' : ''} {displayObjects.length === 1 ? 'result' : 'results'}
-                  {searchTruncated && <span className="text-foreground-muted"> (showing first {displayObjects.length})</span>}
-                </span>
-                {currentPath && (
-                  <div className="inline-flex items-center rounded-md border border-border bg-background p-0.5">
-                    <button
-                      type="button"
-                      onClick={() => setSearchScope('folder')}
-                      className={`px-2 py-0.5 rounded text-[11px] transition-colors ${searchScope === 'folder' ? 'bg-accent-purple text-white' : 'text-foreground-muted hover:text-foreground'}`}
-                      title={`Search inside /${currentPath}`}
-                    >
-                      This folder
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setSearchScope('bucket')}
-                      className={`px-2 py-0.5 rounded text-[11px] transition-colors ${searchScope === 'bucket' ? 'bg-accent-purple text-white' : 'text-foreground-muted hover:text-foreground'}`}
-                    >
-                      Entire bucket
-                    </button>
-                  </div>
-                )}
-              </div>
-              <button
-                type="button"
-                onClick={() => setSearchQuery('')}
-                className="inline-flex items-center gap-1 text-foreground-muted hover:text-foreground transition-colors"
-              >
-                <X className="w-3.5 h-3.5" aria-hidden="true" />
-                Clear
-              </button>
+        {/* Dedicated Object Search Toolbar (separated from Sidebar bucket filter) */}
+        {selectedBucket && activeConnection && (
+          <div className="flex flex-wrap items-center justify-between gap-2 px-3 sm:px-4 py-1.5 border-b border-border bg-background-secondary/50 flex-shrink-0">
+            <div className="flex items-center gap-2 flex-1 min-w-[200px] max-w-md relative">
+              <Search className="w-3.5 h-3.5 text-foreground-muted absolute left-2.5 pointer-events-none" />
+              <input
+                type="search"
+                value={searchQuery}
+                onChange={e => setSearchQuery(e.target.value)}
+                placeholder={currentPath ? `Search in /${currentPath}…` : `Search objects in ${selectedBucket}…`}
+                className="input h-7 text-xs pl-8 pr-7 !rounded-md"
+                aria-label="Search objects"
+                autoComplete="off"
+                spellCheck="false"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  className="absolute right-2 text-foreground-muted hover:text-foreground"
+                  aria-label="Clear object search"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
             </div>
-          )}
+
+            <div className="flex items-center gap-2 text-xs">
+              {searchResults !== null && !searching && (
+                <span className="text-foreground-secondary tabular-nums">
+                  {displayObjects.length}{searchTruncated ? '+' : ''} {displayObjects.length === 1 ? 'result' : 'results'}
+                </span>
+              )}
+              {currentPath && (
+                <div className="inline-flex items-center rounded-md border border-border bg-background p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setSearchScope('folder')}
+                    className={`px-2 py-0.5 rounded text-[11px] transition-colors ${searchScope === 'folder' ? 'bg-accent-purple text-white' : 'text-foreground-muted hover:text-foreground'}`}
+                    title={`Search inside /${currentPath}`}
+                  >
+                    This folder
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSearchScope('bucket')}
+                    className={`px-2 py-0.5 rounded text-[11px] transition-colors ${searchScope === 'bucket' ? 'bg-accent-purple text-white' : 'text-foreground-muted hover:text-foreground'}`}
+                  >
+                    Entire bucket
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        <div className="flex-1 min-h-0 flex overflow-hidden">
+          <div className="flex-1 min-w-0 flex flex-col overflow-hidden">
           {showPartialSortBanner && (
             <div className="flex flex-wrap items-center justify-between gap-2 px-3 sm:px-4 py-2 border-b border-border bg-background-secondary/40 text-xs flex-shrink-0">
               <span className="text-foreground-secondary">
@@ -1122,6 +1320,9 @@ export default function App() {
                 objects={displayObjects}
                 loading={loading}
                 selectedKeys={selectedKeys}
+                focusedKey={inspectedObject?.key ?? null}
+                onRowClick={handleRowClick}
+                onRowDoubleClick={handleRowDoubleClick}
                 onNavigate={handleNavigate}
                 onContextMenu={handleContextMenu}
                 onSelect={handleSelect}
@@ -1139,35 +1340,61 @@ export default function App() {
               />
             </div>
           )}
+          </div>
+          {selectedBucket && inspectedObject && (
+            <InspectorPanel
+              bucket={selectedBucket}
+              object={inspectedObject}
+              showOpenContainingFolder={searchResults !== null}
+              onClose={() => setInspectedObject(null)}
+              onOpenFolder={handleNavigate}
+              onOpenContainingFolder={handleNavigateToFolder}
+              onPreview={(obj) => setPreviewObject(obj)}
+              onDownload={handleDownload}
+              onDownloadZip={(obj) => handleDownloadZip([obj])}
+              onRename={(obj) => { setNewName(getFileName(obj.key)); setShowRename(obj); }}
+              onDelete={(obj) => setShowDelete(obj)}
+            />
+          )}
         </div>
-        {selectedBucket && searchResults === null && !loading && (
-          <div className="flex items-center justify-between gap-2 px-3 sm:px-4 py-1.5 border-t border-border bg-background-secondary/40 text-xs text-foreground-muted flex-shrink-0">
-            {!hasMore ? (
-              <span style={{ fontVariantNumeric: 'tabular-nums' }}>
-                {loadedCounts.total.toLocaleString()} {loadedCounts.total === 1 ? 'item' : 'items'}
-                {loadedCounts.total > 0 && ` (${loadedCounts.folders.toLocaleString()} ${loadedCounts.folders === 1 ? 'folder' : 'folders'}, ${loadedCounts.files.toLocaleString()} ${loadedCounts.files === 1 ? 'file' : 'files'})`}
+
+        {/* Workspace Status Bar */}
+        <div className="h-7 px-3 sm:px-4 border-t border-border bg-background-secondary text-[11px] text-foreground-muted flex items-center justify-between gap-3 flex-shrink-0">
+          <div className="flex items-center gap-3 min-w-0 truncate">
+            {activeConnection && (
+              <span className="truncate font-medium text-foreground-secondary">
+                {activeConnection.name}{activeConnection.region ? ` · ${activeConnection.region}` : ''}
               </span>
-            ) : folderCount ? (
-              <span style={{ fontVariantNumeric: 'tabular-nums' }}>
-                {folderCount.total.toLocaleString()}{folderCount.truncated ? '+' : ''} items ({folderCount.folders.toLocaleString()} {folderCount.folders === 1 ? 'folder' : 'folders'}, {folderCount.files.toLocaleString()} {folderCount.files === 1 ? 'file' : 'files'}) · {objects.length.toLocaleString()} loaded
-              </span>
-            ) : (
-              <div className="flex items-center gap-2">
-                <span style={{ fontVariantNumeric: 'tabular-nums' }}>
-                  {objects.length.toLocaleString()}+ items loaded
+            )}
+            {selectedBucket && searchResults === null && !loading && (
+              !hasMore ? (
+                <span className="tabular-nums truncate">
+                  {loadedCounts.total.toLocaleString()} {loadedCounts.total === 1 ? 'item' : 'items'}
+                  {loadedCounts.total > 0 && ` (${loadedCounts.folders.toLocaleString()} ${loadedCounts.folders === 1 ? 'folder' : 'folders'}, ${loadedCounts.files.toLocaleString()} ${loadedCounts.files === 1 ? 'file' : 'files'})`}
                 </span>
-                <button
-                  type="button"
-                  onClick={handleCountFolder}
-                  disabled={countingFolder}
-                  className="text-accent-purple hover:underline disabled:opacity-50 font-medium"
-                >
-                  {countingFolder ? 'Counting…' : 'Count'}
-                </button>
-              </div>
+              ) : folderCount ? (
+                <span className="tabular-nums truncate">
+                  {folderCount.total.toLocaleString()}{folderCount.truncated ? '+' : ''} items · {objects.length.toLocaleString()} loaded
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-2 tabular-nums">
+                  <span>{objects.length.toLocaleString()}+ items loaded</span>
+                  <button
+                    type="button"
+                    onClick={handleCountFolder}
+                    disabled={countingFolder}
+                    className="text-accent-purple hover:underline disabled:opacity-50 font-medium"
+                  >
+                    {countingFolder ? 'Counting…' : 'Count'}
+                  </button>
+                </span>
+              )
             )}
           </div>
-        )}
+          <div className="hidden sm:flex items-center gap-3 flex-shrink-0">
+            <span>Click: inspect · Double-click: open/preview · ↑↓: navigate</span>
+          </div>
+        </div>
       </main>
 
       {/* Live region for screen reader announcements */}

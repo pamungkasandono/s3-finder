@@ -1,22 +1,40 @@
-import { useState, useMemo, useCallback, useEffect } from 'react';
-import { Database, Plus, Trash2, Copy, Check, Settings, LogOut, Sun, Moon, PanelLeftClose, PanelLeft, X, RefreshCw, ArrowDownCircle } from 'lucide-react';
+import { useState, useMemo, useCallback, useEffect, useRef } from 'react';
+import {
+    Database,
+    Plus,
+    Trash2,
+    Copy,
+    Check,
+    Settings,
+    LogOut,
+    Sun,
+    Moon,
+    PanelLeftClose,
+    PanelLeft,
+    X,
+    RefreshCw,
+    ArrowDownCircle,
+    ChevronDown,
+    Server,
+} from 'lucide-react';
 import type { Bucket, DesktopUpdateState } from '../types';
+import type { Connection } from '../api';
 import { useDebounce } from '../hooks/useDebounce';
 import { UI_DELAYS } from '../constants';
 
 interface SidebarProps {
     buckets: Bucket[];
     selectedBucket: string | null;
-    searchQuery: string;
     loading: boolean;
     sidebarOpen: boolean;
     collapsed: boolean;
     onToggleCollapse: () => void;
-    activeConnectionName?: string;
+    connections?: Connection[];
+    activeConnection?: Connection | null;
+    onSwitchConnection?: (id: number) => void;
     pinnedBucket?: string;
     theme: 'dark' | 'light';
     onToggleTheme: () => void;
-    onSearchChange: (value: string) => void;
     onBucketSelect: (name: string) => void;
     onNewBucket: () => void;
     onDeleteBucket: (name: string) => void;
@@ -28,22 +46,22 @@ interface SidebarProps {
     onLogout?: () => void;
 }
 
-const EXPANDED_WIDTH = 232;
+const EXPANDED_WIDTH = 240;
 const COLLAPSED_WIDTH = 48;
 
 export function Sidebar({
     buckets,
     selectedBucket,
-    searchQuery,
     loading,
     sidebarOpen,
     collapsed,
     onToggleCollapse,
-    activeConnectionName,
+    connections = [],
+    activeConnection,
+    onSwitchConnection,
     pinnedBucket,
     theme,
     onToggleTheme,
-    onSearchChange,
     onBucketSelect,
     onNewBucket,
     onDeleteBucket,
@@ -55,21 +73,33 @@ export function Sidebar({
     onLogout,
 }: SidebarProps) {
     const [copiedBucket, setCopiedBucket] = useState<string | null>(null);
-    const [localSearch, setLocalSearch] = useState(searchQuery);
+    const [bucketFilter, setBucketFilter] = useState('');
+    const [switcherOpen, setSwitcherOpen] = useState(false);
+    const switcherRef = useRef<HTMLDivElement>(null);
 
-    const debouncedSearch = useDebounce(localSearch, UI_DELAYS.SEARCH_DEBOUNCE);
-
-    useEffect(() => {
-        if (debouncedSearch !== searchQuery) onSearchChange(debouncedSearch);
-    }, [debouncedSearch, searchQuery, onSearchChange]);
+    const debouncedFilter = useDebounce(bucketFilter, UI_DELAYS.SEARCH_DEBOUNCE);
 
     useEffect(() => {
-        if (searchQuery !== localSearch && searchQuery !== debouncedSearch) setLocalSearch(searchQuery);
-    }, [searchQuery]);
+        if (!switcherOpen) return;
+        const handleOutside = (e: MouseEvent) => {
+            if (switcherRef.current && !switcherRef.current.contains(e.target as Node)) {
+                setSwitcherOpen(false);
+            }
+        };
+        const handleEsc = (e: KeyboardEvent) => {
+            if (e.key === 'Escape') setSwitcherOpen(false);
+        };
+        window.addEventListener('mousedown', handleOutside);
+        window.addEventListener('keydown', handleEsc);
+        return () => {
+            window.removeEventListener('mousedown', handleOutside);
+            window.removeEventListener('keydown', handleEsc);
+        };
+    }, [switcherOpen]);
 
     const filteredBuckets = useMemo(() =>
-        buckets.filter(b => !debouncedSearch.trim() || b.name.toLowerCase().includes(debouncedSearch.toLowerCase())),
-        [buckets, debouncedSearch]
+        buckets.filter(b => !debouncedFilter.trim() || b.name.toLowerCase().includes(debouncedFilter.toLowerCase())),
+        [buckets, debouncedFilter]
     );
 
     const handleCopyBucketName = useCallback(async (e: React.MouseEvent, bucketName: string) => {
@@ -79,8 +109,6 @@ export function Sidebar({
             setCopiedBucket(bucketName);
             setTimeout(() => setCopiedBucket(null), 2000);
         } catch {
-            // Clipboard API fails without HTTPS (except localhost). Fall back to
-            // the deprecated execCommand approach so copy still works over plain HTTP.
             try {
                 const textArea = document.createElement('textarea');
                 textArea.value = bucketName;
@@ -97,40 +125,108 @@ export function Sidebar({
     }, []);
 
     // ── Expanded content (shared between desktop and mobile) ──
-    // Rendered once per <aside>, so element ids are prefixed to stay unique in the DOM.
     const renderExpanded = (idPrefix: 'desktop' | 'mobile') => (
         <>
-            {/* Header */}
+            {/* Header (h-12 aligned with main Header) */}
             <div className="h-12 flex items-center justify-between pl-3.5 pr-1.5 border-b border-border flex-shrink-0">
-                <div className="flex items-center gap-2 cursor-pointer group transition-all duration-300 hover:opacity-80" onClick={onNavigateHome} role="button" tabIndex={collapsed ? -1 : 0} onKeyDown={(e) => e.key === 'Enter' && onNavigateHome()}>
-                    <img src="/logo.svg" alt="S3 Explorer logo" className="w-6 h-6 logo-spin logo-themed" />
+                <div className="flex items-center gap-2 cursor-pointer transition-opacity hover:opacity-80" onClick={onNavigateHome} role="button" tabIndex={collapsed ? -1 : 0} onKeyDown={(e) => e.key === 'Enter' && onNavigateHome()}>
+                    <img src="/logo.svg" alt="S3 Explorer logo" className="w-5 h-5 logo-spin logo-themed" />
                     <span className="font-semibold text-sm whitespace-nowrap">S3 Explorer</span>
                 </div>
                 <div className="flex items-center">
-                    <button onClick={onToggleTheme} className="p-2 text-foreground-muted hover:text-foreground transition-colors" tabIndex={collapsed ? -1 : 0} aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}>
+                    <button onClick={onToggleTheme} className="p-2 text-foreground-muted hover:text-foreground transition-colors rounded-md" tabIndex={collapsed ? -1 : 0} aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`} title={theme === 'dark' ? 'Light theme' : 'Dark theme'}>
                         {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
                     </button>
-                    <button onClick={onToggleCollapse} className="p-2 text-foreground-muted hover:text-foreground transition-colors hidden md:flex items-center justify-center" aria-label="Collapse sidebar">
+                    <button onClick={onToggleCollapse} className="p-2 text-foreground-muted hover:text-foreground transition-colors hidden md:flex items-center justify-center rounded-md" aria-label="Collapse sidebar" title="Collapse sidebar">
                         <PanelLeftClose className="w-4 h-4" />
                     </button>
-                    <button onClick={onCloseSidebar} className="p-2 text-foreground-muted hover:text-foreground transition-colors flex md:hidden items-center justify-center" aria-label="Close sidebar">
+                    <button onClick={onCloseSidebar} className="p-2 text-foreground-muted hover:text-foreground transition-colors flex md:hidden items-center justify-center rounded-md" aria-label="Close sidebar">
                         <X className="w-4 h-4" />
                     </button>
                 </div>
             </div>
 
-            {/* Search */}
-            <div className="px-2.5 pt-2.5 pb-1 flex-shrink-0">
+            {/* Quick Connection Switcher */}
+            {onOpenConnections && (
+                <div className="px-2.5 pt-2.5 pb-1 flex-shrink-0 relative" ref={idPrefix === 'desktop' ? switcherRef : undefined}>
+                    <button
+                        type="button"
+                        onClick={() => {
+                            if (connections.length > 0 && onSwitchConnection) {
+                                setSwitcherOpen(prev => !prev);
+                            } else {
+                                onOpenConnections();
+                            }
+                        }}
+                        className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md border border-border bg-background hover:border-border-hover text-xs transition-colors cursor-pointer"
+                        tabIndex={collapsed ? -1 : 0}
+                        aria-expanded={switcherOpen}
+                        aria-label="Switch S3 connection"
+                    >
+                        <div className="flex items-center gap-2 min-w-0">
+                            <Server className="w-3.5 h-3.5 text-accent-purple flex-shrink-0" />
+                            <div className="min-w-0 text-left">
+                                <div className="truncate font-medium text-foreground">
+                                    {activeConnection?.name || 'No connection'}
+                                </div>
+                                {activeConnection?.region && (
+                                    <div className="text-[10px] font-mono text-foreground-muted truncate">
+                                        {activeConnection.region}
+                                    </div>
+                                )}
+                            </div>
+                        </div>
+                        <ChevronDown className={`w-3.5 h-3.5 text-foreground-muted flex-shrink-0 transition-transform ${switcherOpen ? 'rotate-180' : ''}`} />
+                    </button>
+
+                    {switcherOpen && idPrefix === 'desktop' && (
+                        <div className="absolute left-2.5 right-2.5 top-full mt-1 z-40 rounded-md border border-border bg-background-secondary shadow-xl py-1 max-h-64 overflow-y-auto">
+                            {connections.map((conn) => {
+                                const isActive = conn.id === activeConnection?.id;
+                                return (
+                                    <button
+                                        key={conn.id}
+                                        type="button"
+                                        onClick={() => {
+                                            setSwitcherOpen(false);
+                                            if (!isActive) onSwitchConnection?.(conn.id);
+                                        }}
+                                        className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 text-xs text-left hover:bg-background-hover transition-colors ${isActive ? 'text-foreground font-medium bg-background-tertiary/60' : 'text-foreground-secondary'}`}
+                                    >
+                                        <span className="truncate">{conn.name}</span>
+                                        {isActive && <Check className="w-3.5 h-3.5 text-accent-purple flex-shrink-0" />}
+                                    </button>
+                                );
+                            })}
+                            <div className="my-1 border-t border-border" />
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setSwitcherOpen(false);
+                                    onOpenConnections();
+                                }}
+                                className="w-full flex items-center gap-2 px-2.5 py-1.5 text-xs text-foreground-muted hover:text-foreground hover:bg-background-hover transition-colors"
+                            >
+                                <Settings className="w-3.5 h-3.5 flex-shrink-0" />
+                                <span>Manage connections…</span>
+                            </button>
+                        </div>
+                    )}
+                </div>
+            )}
+
+            {/* Filter Buckets (always dedicated to buckets) */}
+            <div className="px-2.5 pt-1.5 pb-1 flex-shrink-0">
                 <input
                     id={`${idPrefix}-bucket-search`}
                     type="search"
                     name="bucket-search"
-                    placeholder={selectedBucket ? "Search files…" : "Search buckets…"}
-                    value={localSearch}
-                    onChange={e => setLocalSearch(e.target.value)}
+                    placeholder="Filter buckets…"
+                    value={bucketFilter}
+                    onChange={e => setBucketFilter(e.target.value)}
                     className="input h-8 text-xs !rounded-md"
                     tabIndex={collapsed ? -1 : 0}
-                    aria-label={selectedBucket ? 'Search files' : 'Search buckets'}
+                    aria-label="Filter buckets"
                     autoComplete="off"
                     spellCheck="false"
                     enterKeyHint="search"
@@ -139,9 +235,9 @@ export function Sidebar({
 
             {/* Buckets header */}
             <div className="flex items-center justify-between pl-[18px] pr-1.5 py-1.5 flex-shrink-0">
-                <span className="text-xs font-semibold text-foreground-muted uppercase tracking-wider" id={`${idPrefix}-buckets-heading`}>Buckets</span>
+                <span className="text-[11px] font-semibold text-foreground-muted uppercase tracking-wider" id={`${idPrefix}-buckets-heading`}>Buckets</span>
                 {!pinnedBucket && (
-                    <button onClick={onNewBucket} className="create-bucket-btn p-1.5 text-foreground-secondary hover:text-foreground transition-all" tabIndex={collapsed ? -1 : 0} aria-label="Create new bucket">
+                    <button onClick={onNewBucket} className="create-bucket-btn p-1.5 text-foreground-secondary hover:text-foreground hover:bg-background-hover transition-colors" tabIndex={collapsed ? -1 : 0} aria-label="Create new bucket" title="New Bucket">
                         <Plus className="w-3.5 h-3.5" />
                     </button>
                 )}
@@ -153,8 +249,8 @@ export function Sidebar({
                     {filteredBuckets.map((bucket, i) => (
                         <div
                             key={bucket.name}
-                            className={`sidebar-item group ${i < 15 ? 'stagger-item ' : ''}h-8 !rounded ${selectedBucket === bucket.name ? 'active' : ''}`}
-                            style={i < 15 ? { animationDelay: `${i * 30}ms` } : undefined}
+                            className={`sidebar-item group ${i < 15 ? 'stagger-item ' : ''}h-8 !rounded-md ${selectedBucket === bucket.name ? 'active' : ''}`}
+                            style={i < 15 ? { animationDelay: `${i * 25}ms` } : undefined}
                             onClick={() => onBucketSelect(bucket.name)}
                             onKeyDown={(e) => e.key === 'Enter' && onBucketSelect(bucket.name)}
                             role="listitem"
@@ -178,22 +274,22 @@ export function Sidebar({
                     ))}
                 </div>
                 {filteredBuckets.length === 0 && !loading && (
-                    <div className="py-8 text-center"><p className="text-sm text-foreground-muted">{debouncedSearch ? 'No matches' : 'No buckets'}</p></div>
+                    <div className="py-8 text-center"><p className="text-xs text-foreground-muted">{debouncedFilter ? 'No matching buckets' : 'No buckets'}</p></div>
                 )}
             </div>
 
             {/* Bottom section */}
             <div className="flex-shrink-0 border-t border-border px-2.5 py-1.5 pb-safe">
                 {onOpenConnections && (
-                    <button onClick={onOpenConnections} className="w-full flex items-center gap-2 h-8 px-2.5 text-foreground-muted hover:text-foreground text-xs transition-colors cursor-pointer" tabIndex={collapsed ? -1 : 0}>
+                    <button onClick={onOpenConnections} className="w-full flex items-center gap-2 h-8 px-2.5 text-foreground-muted hover:text-foreground text-xs transition-colors cursor-pointer rounded-md hover:bg-background-hover" tabIndex={collapsed ? -1 : 0}>
                         <Settings className="w-3.5 h-3.5 flex-shrink-0" />
-                        <span className="flex-1 truncate text-left">{activeConnectionName || 'Connections'}</span>
+                        <span className="flex-1 truncate text-left">Manage Connections</span>
                     </button>
                 )}
                 {onOpenUpdateModal && (
                     <button
                         onClick={onOpenUpdateModal}
-                        className={`w-full flex items-center gap-2 h-8 px-2.5 text-xs transition-colors cursor-pointer ${
+                        className={`w-full flex items-center gap-2 h-8 px-2.5 text-xs transition-colors cursor-pointer rounded-md hover:bg-background-hover ${
                             updateState?.status === 'available' || updateState?.status === 'downloaded'
                                 ? 'text-accent-pink hover:text-accent-pink/80 font-medium'
                                 : 'text-foreground-muted hover:text-foreground'
@@ -224,7 +320,7 @@ export function Sidebar({
                     </button>
                 )}
                 {onLogout && (
-                    <button onClick={onLogout} className="w-full flex items-center gap-2 h-8 px-2.5 text-foreground-muted hover:text-accent-red text-xs transition-colors cursor-pointer" tabIndex={collapsed ? -1 : 0}>
+                    <button onClick={onLogout} className="w-full flex items-center gap-2 h-8 px-2.5 text-foreground-muted hover:text-accent-red text-xs transition-colors cursor-pointer rounded-md hover:bg-background-hover" tabIndex={collapsed ? -1 : 0}>
                         <LogOut className="w-3.5 h-3.5 flex-shrink-0" />
                         <span>Logout</span>
                     </button>
@@ -236,14 +332,14 @@ export function Sidebar({
     // ── Collapsed icon strip content ──
     const collapsedContent = (
         <div className="flex flex-col items-center h-full py-1.5 gap-0.5">
-            <button onClick={onToggleCollapse} className="w-8 h-8 flex items-center justify-center text-foreground-muted hover:text-foreground transition-colors flex-shrink-0" aria-label="Expand sidebar" title="Expand sidebar">
+            <button onClick={onToggleCollapse} className="w-8 h-8 flex items-center justify-center text-foreground-muted hover:text-foreground transition-colors flex-shrink-0 rounded-md" aria-label="Expand sidebar" title="Expand sidebar">
                 <PanelLeft className="w-4 h-4" />
             </button>
             <button onClick={onNavigateHome} className="w-8 h-8 flex items-center justify-center my-0.5 flex-shrink-0" aria-label="Home" title="S3 Explorer">
                 <img src="/logo.svg" alt="S3 Explorer" className="w-5 h-5 logo-themed" />
             </button>
             {!pinnedBucket && (
-                <button onClick={onNewBucket} className="w-8 h-8 flex items-center justify-center text-foreground-muted hover:text-foreground transition-colors flex-shrink-0" aria-label="Create bucket" title="Create bucket">
+                <button onClick={onNewBucket} className="w-8 h-8 flex items-center justify-center text-foreground-muted hover:text-foreground transition-colors flex-shrink-0 rounded-md" aria-label="Create bucket" title="Create bucket">
                     <Plus className="w-3.5 h-3.5" />
                 </button>
             )}
@@ -253,7 +349,7 @@ export function Sidebar({
                     <button
                         key={bucket.name}
                         onClick={() => onBucketSelect(bucket.name)}
-                        className={`w-8 h-8 flex items-center justify-center rounded transition-colors flex-shrink-0 ${
+                        className={`w-8 h-8 flex items-center justify-center rounded-md transition-colors flex-shrink-0 ${
                             selectedBucket === bucket.name ? 'text-accent-pink bg-accent-pink/10' : 'text-foreground-muted hover:text-foreground'
                         }`}
                         aria-label={`Bucket: ${bucket.name}`}
@@ -264,18 +360,18 @@ export function Sidebar({
                 ))}
             </div>
             <div className="w-5 h-px bg-border my-0.5 flex-shrink-0" />
-            <button onClick={onToggleTheme} className="w-8 h-8 flex items-center justify-center text-foreground-muted hover:text-foreground transition-colors flex-shrink-0" aria-label={theme === 'dark' ? 'Light mode' : 'Dark mode'} title={theme === 'dark' ? 'Light mode' : 'Dark mode'}>
+            <button onClick={onToggleTheme} className="w-8 h-8 flex items-center justify-center text-foreground-muted hover:text-foreground transition-colors flex-shrink-0 rounded-md" aria-label={theme === 'dark' ? 'Light mode' : 'Dark mode'} title={theme === 'dark' ? 'Light mode' : 'Dark mode'}>
                 {theme === 'dark' ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
             </button>
             {onOpenConnections && (
-                <button onClick={onOpenConnections} className="w-8 h-8 flex items-center justify-center text-foreground-muted hover:text-foreground transition-colors flex-shrink-0" aria-label="Connections" title={activeConnectionName || 'Connections'}>
+                <button onClick={onOpenConnections} className="w-8 h-8 flex items-center justify-center text-foreground-muted hover:text-foreground transition-colors flex-shrink-0 rounded-md" aria-label="Connections" title={activeConnection?.name || 'Connections'}>
                     <Settings className="w-3.5 h-3.5" />
                 </button>
             )}
             {onOpenUpdateModal && (
                 <button
                     onClick={onOpenUpdateModal}
-                    className={`relative w-8 h-8 flex items-center justify-center transition-colors flex-shrink-0 ${
+                    className={`relative w-8 h-8 flex items-center justify-center transition-colors flex-shrink-0 rounded-md ${
                         updateState?.status === 'available' || updateState?.status === 'downloaded'
                             ? 'text-accent-pink hover:text-accent-pink/80'
                             : 'text-foreground-muted hover:text-foreground'
@@ -302,7 +398,7 @@ export function Sidebar({
                 </button>
             )}
             {onLogout && (
-                <button onClick={onLogout} className="w-8 h-8 flex items-center justify-center text-foreground-muted hover:text-accent-red transition-colors flex-shrink-0" aria-label="Logout" title="Logout">
+                <button onClick={onLogout} className="w-8 h-8 flex items-center justify-center text-foreground-muted hover:text-accent-red transition-colors flex-shrink-0 rounded-md" aria-label="Logout" title="Logout">
                     <LogOut className="w-3.5 h-3.5" />
                 </button>
             )}
@@ -316,10 +412,6 @@ export function Sidebar({
                 <div className="fixed inset-0 bg-black/50 z-40 md:hidden" onClick={onCloseSidebar} />
             )}
 
-            {/* Desktop and mobile need separate <aside> elements because they use
-               incompatible positioning models: desktop animates width in the normal
-               document flow, while mobile uses a fixed overlay with translate. You
-               can't combine both behaviors on one element without layout thrashing. */}
             <aside
                 className="hidden md:block relative border-r border-border bg-background-secondary flex-shrink-0 overflow-hidden"
                 style={{
@@ -329,45 +421,32 @@ export function Sidebar({
                 role="navigation"
                 aria-label="Sidebar navigation"
             >
-                {/* Cross-fade between collapsed and expanded content. The staggered
-                   timing matters: the outgoing layer fades out instantly (120ms, no delay)
-                   so it clears before the width animation visually starts, then the
-                   incoming layer fades in after an 80ms delay to sync with the width
-                   change. Without this stagger, both layers briefly overlap mid-transition. */}
-
-                {/* Collapsed layer */}
                 <div
                     className="absolute inset-0"
                     style={{
                         opacity: collapsed ? 1 : 0,
                         pointerEvents: collapsed ? 'auto' : 'none',
-                        transition: collapsed
-                            ? 'opacity 180ms ease 80ms'   /* fade in after width starts shrinking */
-                            : 'opacity 120ms ease',         /* fade out immediately when expanding */
+                        transition: collapsed ? 'opacity 180ms ease 80ms' : 'opacity 120ms ease',
                     }}
                 >
                     {collapsedContent}
                 </div>
 
-                {/* Expanded layer */}
                 <div
                     className="h-full flex flex-col"
                     style={{
                         width: EXPANDED_WIDTH,
                         opacity: collapsed ? 0 : 1,
                         pointerEvents: collapsed ? 'none' : 'auto',
-                        transition: collapsed
-                            ? 'opacity 120ms ease'           /* fade out immediately when collapsing */
-                            : 'opacity 180ms ease 80ms',     /* fade in after width starts growing */
+                        transition: collapsed ? 'opacity 120ms ease' : 'opacity 180ms ease 80ms',
                     }}
                 >
                     {renderExpanded('desktop')}
                 </div>
             </aside>
 
-            {/* ── Mobile sidebar: fixed overlay, unaffected by collapsed state ── */}
             <aside
-                className={`md:hidden flex flex-col w-[260px] sm:w-[232px] border-r border-border bg-background-secondary fixed inset-y-0 left-0 z-50 transition-transform duration-200 ease-in-out ${
+                className={`md:hidden flex flex-col w-[260px] sm:w-[240px] border-r border-border bg-background-secondary fixed inset-y-0 left-0 z-50 transition-transform duration-200 ease-in-out ${
                     sidebarOpen ? 'translate-x-0' : '-translate-x-full'
                 }`}
                 role="navigation"

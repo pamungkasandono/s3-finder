@@ -75,86 +75,89 @@ export function UpdateModal({
     <Modal isOpen={isOpen} onClose={onClose} title="Software Update" size="lg">
       <div className="space-y-4">
         {/* Status & Immediate Action Bar */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3 rounded-lg border border-border bg-background">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2">
-              <span className="text-xs text-foreground-muted">Current version:</span>
-              <span className="text-xs font-mono font-medium text-foreground px-1.5 py-0.5 rounded bg-background-tertiary">
+        <div className="p-3.5 rounded-lg border border-border bg-background space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2 min-w-0">
+              <span className="text-xs text-foreground-muted whitespace-nowrap">Current version</span>
+              <span className="text-xs font-mono font-medium text-foreground px-1.5 py-0.5 rounded bg-background-tertiary whitespace-nowrap">
                 v{currentVersion}
               </span>
               {status === 'available' && latestVersion && (
-                <span className="text-xs font-medium text-accent-pink px-2 py-0.5 rounded-full bg-accent-pink/10">
-                  v{latestVersion} available
-                </span>
+                <>
+                  <span className="text-xs text-foreground-muted" aria-hidden="true">→</span>
+                  <span className="text-xs font-mono font-medium text-accent-pink px-2 py-0.5 rounded bg-accent-pink/10 whitespace-nowrap">
+                    v{latestVersion} available
+                  </span>
+                </>
               )}
               {status === 'up-to-date' && (
-                <span className="inline-flex items-center gap-1 text-xs font-medium text-accent-green">
+                <span className="inline-flex items-center gap-1 text-xs font-medium text-accent-green whitespace-nowrap">
                   <CheckCircle2 className="w-3.5 h-3.5" />
                   Up to date
                 </span>
               )}
             </div>
 
-            {status === 'checking' && (
-              <p className="text-xs text-foreground-muted">Checking GitHub Releases for updates…</p>
-            )}
-            {status === 'available' && (
-              <p className="text-xs text-foreground-secondary">
-                {canAutoInstall
-                  ? 'Update now or review the release notes below before installing.'
-                  : 'Download the latest installer or review the release notes below.'}
-              </p>
-            )}
-            {status === 'downloading' && (
-              <p className="text-xs text-foreground-secondary">
-                Downloading update… {progress ? `${progress.percent}% (${formatBytes(progress.transferred)} / ${formatBytes(progress.total)})` : ''}
-              </p>
-            )}
-            {status === 'downloaded' && (
-              <p className="text-xs text-accent-green">
-                Update v{latestVersion} is ready. Restart the app to finish installing.
-              </p>
-            )}
-            {status === 'error' && (
-              <p className="inline-flex items-center gap-1.5 text-xs text-accent-red">
-                <AlertCircle className="w-3.5 h-3.5 flex-shrink-0" />
-                <span>{updateState?.error || 'Failed to check for updates.'}</span>
-              </p>
-            )}
+            <div className="flex items-center gap-2 flex-shrink-0">
+              {(status === 'idle' || status === 'up-to-date' || status === 'error') && (
+                <button onClick={onCheckForUpdates} className="btn btn-primary text-xs h-8 px-3 whitespace-nowrap">
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>Check for Updates</span>
+                </button>
+              )}
+              {status === 'checking' && (
+                <button disabled className="btn btn-secondary text-xs h-8 px-3 opacity-60 cursor-not-allowed whitespace-nowrap">
+                  <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                  <span>Checking…</span>
+                </button>
+              )}
+              {status === 'available' && (
+                <>
+                  <button onClick={onOpenReleasePage} className="btn btn-secondary text-xs h-8 px-2.5 whitespace-nowrap" title="Open on GitHub">
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    <span>GitHub</span>
+                  </button>
+                  <button onClick={onDownloadUpdate} className="btn btn-primary text-xs h-8 px-3 whitespace-nowrap">
+                    <Download className="w-3.5 h-3.5" />
+                    <span>{canAutoInstall ? 'Update Now' : 'Download Installer'}</span>
+                  </button>
+                </>
+              )}
+              {status === 'downloaded' && (
+                <button onClick={onInstallUpdate} className="btn btn-primary text-xs h-8 px-3 whitespace-nowrap">
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Restart & Install</span>
+                </button>
+              )}
+            </div>
           </div>
 
-          <div className="flex items-center gap-2 flex-shrink-0">
-            {(status === 'idle' || status === 'up-to-date' || status === 'error') && (
-              <button onClick={onCheckForUpdates} className="btn btn-primary text-xs h-8 px-3">
-                <RefreshCw className="w-3.5 h-3.5" />
-                <span>Check for Updates</span>
-              </button>
-            )}
-            {status === 'checking' && (
-              <button disabled className="btn btn-secondary text-xs h-8 px-3 opacity-60 cursor-not-allowed">
-                <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                <span>Checking…</span>
-              </button>
-            )}
-            {status === 'available' && (
-              <>
-                <button onClick={onOpenReleasePage} className="btn btn-secondary text-xs h-8 px-2.5" title="Open on GitHub">
-                  <ExternalLink className="w-3.5 h-3.5" />
-                  <span>GitHub</span>
-                </button>
-                <button onClick={onDownloadUpdate} className="btn btn-primary text-xs h-8 px-3">
-                  <Download className="w-3.5 h-3.5" />
-                  <span>{canAutoInstall ? 'Update Now' : 'Download Installer'}</span>
-                </button>
-              </>
-            )}
-            {status === 'downloaded' && (
-              <button onClick={onInstallUpdate} className="btn btn-primary text-xs h-8 px-3">
-                <RotateCcw className="w-3.5 h-3.5" />
-                <span>Restart & Install</span>
-              </button>
-            )}
-          </div>
+          {status === 'checking' && (
+            <p className="text-xs text-foreground-muted">Checking GitHub Releases for updates…</p>
+          )}
+          {status === 'available' && (
+            <p className="text-xs text-foreground-secondary">
+              {canAutoInstall
+                ? 'Update now or review the release notes below before installing.'
+                : 'Download the latest installer or review the release notes below.'}
+            </p>
+          )}
+          {status === 'downloading' && (
+            <p className="text-xs text-foreground-secondary tabular-nums">
+              Downloading update… {progress ? `${progress.percent}% (${formatBytes(progress.transferred)} / ${formatBytes(progress.total)})` : ''}
+            </p>
+          )}
+          {status === 'downloaded' && (
+            <p className="text-xs text-accent-green">
+              Update v{latestVersion} is ready. Restart the app to finish installing.
+            </p>
+          )}
+          {status === 'error' && (
+            <p className="inline-flex items-center gap-1.5 text-xs text-accent-red">
+              <AlertCircle className="w-3.5 h-3.5 flex-shrink-0" />
+              <span>{updateState?.error || 'Failed to check for updates.'}</span>
+            </p>
+          )}
         </div>
 
         {/* Download Progress Bar */}
