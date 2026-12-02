@@ -1,6 +1,6 @@
 import { useRef, useState, useCallback, useEffect, useLayoutEffect, useMemo, memo } from 'react';
 import { FixedSizeList as List, type ListOnItemsRenderedProps } from 'react-window';
-import { MoreHorizontal, Check, ArrowUp, ArrowDown } from 'lucide-react';
+import { Check, ArrowUp, ArrowDown } from 'lucide-react';
 import { Spinner } from './Spinner';
 import type { S3Object, SortField, SortDirection } from '../types';
 import { formatBytes, formatDate } from '../utils/formatters';
@@ -15,7 +15,6 @@ interface FileTableProps {
     onRowClick?: (obj: S3Object) => void;
     onRowDoubleClick?: (obj: S3Object) => void;
     onNavigate: (obj: S3Object) => void;
-    onContextMenu: (e: React.MouseEvent, obj: S3Object) => void;
     onSelect: (key: string, selected: boolean) => void;
     onSelectAll: (selected: boolean) => void;
     onSelectRange: (keys: string[]) => void;
@@ -37,7 +36,6 @@ export interface RowData {
     onRowClick?: (obj: S3Object) => void;
     onRowDoubleClick?: (obj: S3Object) => void;
     onNavigate: (obj: S3Object) => void;
-    onContextMenu: (e: React.MouseEvent, obj: S3Object) => void;
     onItemSelect: (index: number, key: string, isCurrentlySelected: boolean) => void;
     showPath?: boolean;
     onNavigateToFolder?: (prefix: string) => void;
@@ -85,7 +83,6 @@ export function areRowPropsEqual(prev: RowProps, next: RowProps): boolean {
         prev.data.onRowClick === next.data.onRowClick &&
         prev.data.onRowDoubleClick === next.data.onRowDoubleClick &&
         prev.data.onNavigate === next.data.onNavigate &&
-        prev.data.onContextMenu === next.data.onContextMenu &&
         prev.data.onItemSelect === next.data.onItemSelect &&
         prev.data.onNavigateToFolder === next.data.onNavigateToFolder
     );
@@ -134,7 +131,7 @@ function SortButton({ field, label, sortField, sortDirection, onSort, className 
 }
 
 const FileRow = memo(({ index, style, data }: RowProps) => {
-    const { objects, selectedKeys, focusedKey, onRowClick, onRowDoubleClick, onNavigate, onContextMenu, onItemSelect, showPath, onNavigateToFolder } = data;
+    const { objects, selectedKeys, focusedKey, onRowClick, onRowDoubleClick, onNavigate, onItemSelect, showPath, onNavigateToFolder } = data;
     const obj = objects[index];
     if (!obj) return null;
 
@@ -209,31 +206,21 @@ const FileRow = memo(({ index, style, data }: RowProps) => {
 
             {/* Modified column */}
             <div
-                className="w-32 hidden md:flex items-center justify-end text-foreground-muted text-xs px-2 flex-shrink-0 tabular-nums"
+                className="w-32 hidden md:flex items-center justify-end text-foreground-muted text-xs pl-2 pr-3 flex-shrink-0 tabular-nums"
                 title={!obj.isFolder && obj.lastModified ? new Date(obj.lastModified).toLocaleString() : undefined}
                 role="gridcell"
             >
                 {obj.isFolder ? '—' : obj.lastModified ? <time dateTime={obj.lastModified}>{formatDate(obj.lastModified)}</time> : '—'}
             </div>
 
-            {/* Actions column */}
-            <div className="min-w-[3rem] sm:w-12 flex items-center justify-end pr-2 flex-shrink-0" role="gridcell">
-                {/* Size on mobile */}
-                {!obj.isFolder && (
-                    <span className="text-xs text-foreground-muted sm:hidden mr-1 whitespace-nowrap tabular-nums">
+            {/* Mobile size */}
+            {!obj.isFolder && (
+                <div className="flex sm:hidden items-center justify-end pr-3 flex-shrink-0" role="gridcell">
+                    <span className="text-xs text-foreground-muted whitespace-nowrap tabular-nums">
                         {formatBytes(obj.size)}
                     </span>
-                )}
-                <button
-                    onClick={e => { e.stopPropagation(); onContextMenu(e, obj); }}
-                    onDoubleClick={e => e.stopPropagation()}
-                    className="btn btn-ghost btn-icon w-7 h-7 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 transition-opacity"
-                    aria-label={`More options for ${fileName}`}
-                    aria-haspopup="menu"
-                >
-                    <MoreHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
-                </button>
-            </div>
+                </div>
+            )}
         </div>
     );
 }, areRowPropsEqual);
@@ -248,7 +235,6 @@ export function FileTable({
     onRowClick,
     onRowDoubleClick,
     onNavigate,
-    onContextMenu,
     onSelect,
     onSelectAll,
     onSelectRange,
@@ -343,11 +329,10 @@ export function FileTable({
         onRowClick,
         onRowDoubleClick,
         onNavigate,
-        onContextMenu,
         onItemSelect: handleItemSelect,
         showPath,
         onNavigateToFolder,
-    }), [objects, selectedKeys, focusedKey, onRowClick, onRowDoubleClick, onNavigate, onContextMenu, handleItemSelect, showPath, onNavigateToFolder]);
+    }), [objects, selectedKeys, focusedKey, onRowClick, onRowDoubleClick, onNavigate, handleItemSelect, showPath, onNavigateToFolder]);
 
     const handleItemsRendered = useCallback(({ visibleStopIndex }: ListOnItemsRenderedProps) => {
         if (hasMore && !loadingMore && onLoadMore && visibleStopIndex >= objects.length - PAGINATION.LOAD_MORE_THRESHOLD) {
@@ -433,10 +418,9 @@ export function FileTable({
                 <div className="w-24 hidden sm:flex justify-end px-2 py-2 flex-shrink-0" role="columnheader">
                     <SortButton field="size" label="Size" {...sortProps} />
                 </div>
-                <div className="w-32 hidden md:flex justify-end px-2 py-2 flex-shrink-0" role="columnheader">
+                <div className="w-32 hidden md:flex justify-end pl-2 pr-3 py-2 flex-shrink-0" role="columnheader">
                     <SortButton field="lastModified" label="Modified" {...sortProps} />
                 </div>
-                <div className="w-12 py-2 flex-shrink-0" role="columnheader"><span className="sr-only">Actions</span></div>
             </div>
 
             {/* Virtualized list */}

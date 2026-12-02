@@ -18,7 +18,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 - **Monozukuri Visual & Ergonomic Refinement**: Aligned sidebar and header heights (`48px`), switched to a neutral slate/indigo developer palette, restored thin scrollbars, unified vector icons and `rounded-md` controls, right-aligned numeric table columns, and removed hover spin/glow gimmicks.
-- **Click-to-Inspect & Double-Click-to-Preview**: Suppressed browser right-click context menus globally (outside text inputs) in favor of single-click inspection, double-click open/preview, and the row `...` action menu.
+- **Click-to-Inspect & Double-Click-to-Preview**: Unified item actions into single-click `InspectorPanel` and double-click open/preview, removing redundant row `...` overflow menus, modal `FileDetailsModal`, and browser right-click context menus.
+- **Minimal Bottom Count Bar**: Removed duplicated connection/region text and noisy shortcut hints from the bottom bar, keeping only folder item count and `Partial` status.
 
 ### Fixed
 - **Update Modal Layout**: Fixed awkward version badge wrapping in `UpdateModal` so current/available versions and action buttons align cleanly.

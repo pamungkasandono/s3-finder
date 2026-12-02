@@ -1,8 +1,8 @@
 import { useState, useEffect, useCallback, useRef, useMemo, lazy, Suspense } from 'react';
 import { useDropzone } from 'react-dropzone';
-import { Folder, FolderOpen, Database, Download, FolderArchive, Edit3, Trash2, Eye, Info, X, Search } from 'lucide-react';
+import { Folder, Database, X, Search } from 'lucide-react';
 import * as api from './api';
-import type { Bucket, S3Object, ToastState, ContextMenuState, SortField, SortDirection, DesktopUpdateState } from './types';
+import type { Bucket, S3Object, ToastState, SortField, SortDirection, DesktopUpdateState } from './types';
 import { getFileName, getParentPrefix, isPreviewable, triggerDownload } from './utils/fileUtils';
 import { normalizeBucketName, validateBucketName } from './utils/validation';
 import { resolveUploadConflicts, generateUniqueName, hasNameConflict } from './utils/uniqueName';
@@ -14,7 +14,6 @@ import { InspectorPanel } from './components/InspectorPanel';
 import { EmptyState } from './components/EmptyState';
 import { Spinner } from './components/Spinner';
 import { Toast } from './components/Toast';
-import { ContextMenu, ContextMenuItem } from './components/ContextMenu';
 import { UploadProgress } from './components/UploadProgress';
 import { DropOverlay } from './components/DropOverlay';
 import { ErrorBanner } from './components/ErrorBanner';
@@ -30,7 +29,6 @@ const SetupPage = lazy(() => import('./components/SetupPage').then(m => ({ defau
 const ConnectionManager = lazy(() => import('./components/ConnectionManager').then(m => ({ default: m.ConnectionManager })));
 const WelcomeMessage = lazy(() => import('./components/WelcomeMessage').then(m => ({ default: m.WelcomeMessage })));
 const FilePreviewModal = lazy(() => import('./components/FilePreviewModal').then(m => ({ default: m.FilePreviewModal })));
-const FileDetailsModal = lazy(() => import('./components/modals/FileDetailsModal').then(m => ({ default: m.FileDetailsModal })));
 const UpdateModal = lazy(() => import('./components/modals/UpdateModal').then(m => ({ default: m.UpdateModal })));
 import { BatchActionsBar } from './components/BatchActionsBar';
 import { STORAGE_KEYS, PAGINATION } from './constants';
@@ -113,7 +111,6 @@ export default function App() {
   const [showDelete, setShowDelete] = useState<S3Object | null>(null);
   const [showDeleteBucket, setShowDeleteBucket] = useState<string | null>(null);
   const [newName, setNewName] = useState('');
-  const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [showCommandPalette, setShowCommandPalette] = useState(false);
 
   // Selection state for batch operations
@@ -133,7 +130,6 @@ export default function App() {
 
   // Preview state
   const [previewObject, setPreviewObject] = useState<S3Object | null>(null);
-  const [detailsObject, setDetailsObject] = useState<S3Object | null>(null);
   const [batchPreviewObjects, setBatchPreviewObjects] = useState<S3Object[]>([]);
   const [batchPreviewStartIndex, setBatchPreviewStartIndex] = useState(0);
 
@@ -924,11 +920,6 @@ export default function App() {
     }
   };
 
-  const handleContextMenu = useCallback((e: React.MouseEvent, obj: S3Object) => {
-    e.preventDefault();
-    setContextMenu({ x: e.clientX, y: e.clientY, object: obj });
-  }, []);
-
   const handleConnectionChange = () => {
     // Reset state when switching connections
     setSelectedBucket(null);
@@ -1030,7 +1021,6 @@ export default function App() {
       showRename ||
       showDelete ||
       showDeleteBucket ||
-      detailsObject ||
       previewObject ||
       batchPreviewObjects.length > 0 ||
       showConnectionManager ||
@@ -1060,9 +1050,7 @@ export default function App() {
       }
 
       if (e.key === 'Escape') {
-        if (contextMenu) {
-          setContextMenu(null);
-        } else if (selectedKeys.size > 0) {
+        if (selectedKeys.size > 0) {
           setSelectedKeys(new Set());
         } else if (inspectedObject) {
           setInspectedObject(null);
@@ -1125,13 +1113,11 @@ export default function App() {
     displayObjects,
     inspectedObject,
     selectedKeys,
-    contextMenu,
     showNewBucket,
     showNewFolder,
     showRename,
     showDelete,
     showDeleteBucket,
-    detailsObject,
     previewObject,
     batchPreviewObjects.length,
     showConnectionManager,
@@ -1417,7 +1403,6 @@ export default function App() {
                 onRowClick={handleRowClick}
                 onRowDoubleClick={handleRowDoubleClick}
                 onNavigate={handleNavigate}
-                onContextMenu={handleContextMenu}
                 onSelect={handleSelect}
                 onSelectAll={handleSelectAll}
                 onSelectRange={handleSelectRange}
@@ -1451,46 +1436,36 @@ export default function App() {
           )}
         </div>
 
-        {/* Workspace Status Bar */}
-        <div className="h-7 px-3 sm:px-4 border-t border-border bg-background-secondary text-[11px] text-foreground-muted flex items-center justify-between gap-3 flex-shrink-0">
-          <div className="flex items-center gap-3 min-w-0 truncate">
-            {activeConnection && (
-              <span className="truncate font-medium text-foreground-secondary">
-                {activeConnection.name}{activeConnection.region ? ` · ${activeConnection.region}` : ''}
+        {/* Slim Folder Item Count Bar */}
+        {selectedBucket && searchResults === null && !loading && (
+          <div className="h-7 px-3 sm:px-4 border-t border-border bg-background-secondary text-[11px] text-foreground-muted flex items-center flex-shrink-0">
+            {!hasMore ? (
+              <span className="tabular-nums truncate">
+                {loadedCounts.total.toLocaleString()} {loadedCounts.total === 1 ? 'item' : 'items'}
+                {loadedCounts.total > 0 && ` (${loadedCounts.folders.toLocaleString()} ${loadedCounts.folders === 1 ? 'folder' : 'folders'}, ${loadedCounts.files.toLocaleString()} ${loadedCounts.files === 1 ? 'file' : 'files'})`}
+              </span>
+            ) : folderCount ? (
+              <span className="tabular-nums truncate">
+                {folderCount.total.toLocaleString()}{folderCount.truncated ? '+' : ''} items · {objects.length.toLocaleString()} loaded
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-2 tabular-nums">
+                <span className="inline-flex items-center gap-1.5 text-accent-yellow">
+                  <span className="w-1.5 h-1.5 rounded-full bg-accent-yellow" aria-hidden="true" />
+                  Partial · {objects.length.toLocaleString()}+ loaded
+                </span>
+                <button
+                  type="button"
+                  onClick={handleCountFolder}
+                  disabled={countingFolder}
+                  className="text-accent-purple hover:underline disabled:opacity-50 font-medium"
+                >
+                  {countingFolder ? 'Counting…' : 'Count'}
+                </button>
               </span>
             )}
-            {selectedBucket && searchResults === null && !loading && (
-              !hasMore ? (
-                <span className="tabular-nums truncate">
-                  {loadedCounts.total.toLocaleString()} {loadedCounts.total === 1 ? 'item' : 'items'}
-                  {loadedCounts.total > 0 && ` (${loadedCounts.folders.toLocaleString()} ${loadedCounts.folders === 1 ? 'folder' : 'folders'}, ${loadedCounts.files.toLocaleString()} ${loadedCounts.files === 1 ? 'file' : 'files'})`}
-                </span>
-              ) : folderCount ? (
-                <span className="tabular-nums truncate">
-                  {folderCount.total.toLocaleString()}{folderCount.truncated ? '+' : ''} items · {objects.length.toLocaleString()} loaded
-                </span>
-              ) : (
-                <span className="inline-flex items-center gap-2 tabular-nums">
-                  <span className="inline-flex items-center gap-1.5 text-accent-yellow">
-                    <span className="w-1.5 h-1.5 rounded-full bg-accent-yellow" aria-hidden="true" />
-                    Partial · {objects.length.toLocaleString()}+ loaded
-                  </span>
-                  <button
-                    type="button"
-                    onClick={handleCountFolder}
-                    disabled={countingFolder}
-                    className="text-accent-purple hover:underline disabled:opacity-50 font-medium"
-                  >
-                    {countingFolder ? 'Counting…' : 'Count'}
-                  </button>
-                </span>
-              )
-            )}
           </div>
-          <div className="hidden sm:flex items-center gap-3 flex-shrink-0">
-            <span>Click: inspect · Double-click: open/preview · ↑↓: navigate</span>
-          </div>
-        </div>
+        )}
       </main>
 
       {/* Live region for screen reader announcements */}
@@ -1505,62 +1480,7 @@ export default function App() {
 
       {toast && <Toast message={toast.message} type={toast.type} onClose={() => setToast(null)} />}
 
-      {contextMenu && (
-        <ContextMenu x={contextMenu.x} y={contextMenu.y} onClose={() => setContextMenu(null)}>
-          {searchResults !== null && (
-            <ContextMenuItem
-              icon={FolderOpen}
-              label="Open containing folder"
-              onClick={() => { handleNavigateToFolder(getParentPrefix(contextMenu.object.key)); setContextMenu(null); }}
-            />
-          )}
-          {!contextMenu.object.isFolder && isPreviewable(contextMenu.object.key) && (
-            <ContextMenuItem
-              icon={Eye}
-              label="Preview"
-              onClick={() => { setPreviewObject(contextMenu.object); setContextMenu(null); }}
-            />
-          )}
-          {!contextMenu.object.isFolder && (
-            <ContextMenuItem
-              icon={Download}
-              label="Download"
-              onClick={() => { handleDownload(contextMenu.object); setContextMenu(null); }}
-            />
-          )}
-          {contextMenu.object.isFolder && (
-            <ContextMenuItem
-              icon={FolderArchive}
-              label="Download as .zip"
-              onClick={() => { handleDownloadZip([contextMenu.object]); setContextMenu(null); }}
-            />
-          )}
-          <ContextMenuItem
-            icon={Info}
-            label="Details"
-            onClick={() => { setDetailsObject(contextMenu.object); setContextMenu(null); }}
-          />
-          <ContextMenuItem
-            icon={Edit3}
-            label="Rename"
-            onClick={() => { setShowRename(contextMenu.object); setNewName(getFileName(contextMenu.object.key)); setContextMenu(null); }}
-          />
-          <ContextMenuItem
-            icon={Trash2}
-            label="Delete"
-            danger
-            onClick={() => { setShowDelete(contextMenu.object); setContextMenu(null); }}
-          />
-        </ContextMenu>
-      )}
-
       <Suspense fallback={null}>
-        <FileDetailsModal
-          bucket={selectedBucket || ''}
-          object={detailsObject}
-          onClose={() => setDetailsObject(null)}
-        />
-
         <CreateBucketModal
           isOpen={showNewBucket}
           value={newName}
