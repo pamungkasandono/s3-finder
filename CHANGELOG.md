@@ -8,6 +8,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-02
+
+### Fixed
+- **Unified S3 Finder UI & App Logos**: Replaced legacy `/logo.svg` and `/s3e.png` favicon and UI logos across the sidebar (expanded and collapsed), login page, setup page, and welcome card with `s3Finder.png`, removed `.logo-themed` dark-mode color inversion, and synced desktop app icons (`icon/s3Finder.png`).
+
 ## [0.2.1] - 2026-12-02
 
 ### Added

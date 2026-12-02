@@ -61,9 +61,9 @@ export function WelcomeMessage({ onConfigure }: WelcomeMessageProps) {
         <div className="flex items-center gap-3">
           <div className="w-10 h-10 rounded-lg bg-accent-purple/10 flex items-center justify-center flex-shrink-0 group-hover:bg-accent-purple/20 transition-colors">
             <img
-              src="/logo.svg"
+              src="/s3Finder.png"
               alt=""
-              className="w-6 h-6 logo-themed opacity-80 group-hover:opacity-100 transition-opacity"
+              className="w-7 h-7 rounded-md object-cover opacity-90 group-hover:opacity-100 transition-opacity"
             />
           </div>
           {/* Right padding keeps the title clear of the absolutely positioned dismiss button */}

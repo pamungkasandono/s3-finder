@@ -36,9 +36,9 @@ export function LoginPage({ onLogin }: LoginPageProps) {
         <div className="text-center mb-6 sm:mb-8">
           <div className="flex items-center justify-center mx-auto mb-4 sm:mb-5">
             <img
-              src="/logo.svg"
+              src="/s3Finder.png"
               alt="S3 Finder"
-              className="w-14 h-14 sm:w-16 sm:h-16 logo-themed"
+              className="w-14 h-14 sm:w-16 sm:h-16 rounded-xl object-cover"
             />
           </div>
           <h1 className="text-lg sm:text-xl font-semibold text-foreground">

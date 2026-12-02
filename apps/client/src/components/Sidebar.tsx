@@ -129,7 +129,7 @@ export function Sidebar({
             {/* Header (h-12 aligned with main Header) */}
             <div className="h-12 flex items-center justify-between pl-3.5 pr-1.5 border-b border-border flex-shrink-0">
                 <div className="flex items-center gap-2 cursor-pointer transition-opacity hover:opacity-80" onClick={onNavigateHome} role="button" tabIndex={collapsed ? -1 : 0} onKeyDown={(e) => e.key === 'Enter' && onNavigateHome()}>
-                    <img src="/logo.svg" alt="S3 Finder logo" className="w-5 h-5 logo-spin logo-themed" />
+                    <img src="/s3Finder.png" alt="S3 Finder logo" className="w-6 h-6 rounded-md object-cover" />
                     <span className="font-semibold text-sm whitespace-nowrap">S3 Finder</span>
                 </div>
                 <div className="flex items-center">
@@ -318,7 +318,7 @@ export function Sidebar({
                 <PanelLeft className="w-4 h-4" />
             </button>
             <button onClick={onNavigateHome} className="w-8 h-8 flex items-center justify-center my-0.5 flex-shrink-0" aria-label="Home" title="S3 Finder">
-                <img src="/logo.svg" alt="S3 Finder" className="w-5 h-5 logo-themed" />
+                <img src="/s3Finder.png" alt="S3 Finder" className="w-6 h-6 rounded-md object-cover" />
             </button>
             {!pinnedBucket && (
                 <button onClick={onNewBucket} className="w-8 h-8 flex items-center justify-center text-foreground-muted hover:text-foreground transition-colors flex-shrink-0 rounded-md" aria-label="Create bucket" title="Create bucket">

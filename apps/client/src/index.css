@@ -493,18 +493,6 @@ select.input option {
   image-rendering: crisp-edges;
 }
 
-/* Theme-aware logo - inverts in dark mode, normal in light mode */
-.logo-themed {
-  filter: invert(1) !important;
-  image-rendering: -webkit-optimize-contrast;
-  transform: translateZ(0);
-  backface-visibility: hidden;
-}
-
-[data-theme="light"] .logo-themed {
-  filter: invert(0) !important;
-}
-
 .animate-fadeIn { animation: none; opacity: 1; }
 .animate-fadeInUp { animation: fadeInUp 300ms cubic-bezier(0.22, 1, 0.36, 1); }
 .animate-fadeInDown { animation: fadeInDown 300ms cubic-bezier(0.22, 1, 0.36, 1); }
