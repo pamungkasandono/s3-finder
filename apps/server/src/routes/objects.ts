@@ -51,6 +51,58 @@ function getS3ErrorDetails(error: any): { message: string; s3Code?: string; stat
 
 // Search files/folders across the entire bucket by substring match on filename.
 // Must be defined before the /:bucket catch-all so Express matches it first.
+router.get('/:bucket/search/stream', async (req: Request, res: Response) => {
+  const { bucket } = req.params;
+  const query = ((req.query.q as string) || '').trim();
+  const prefix = (req.query.prefix as string) || '';
+  const continuationToken = (req.query.continuationToken as string) || undefined;
+
+  try {
+    if (!isValidBucketName(bucket)) {
+      return res.status(400).json({ error: 'Invalid bucket name' });
+    }
+    assertBucketAllowed(bucket);
+    if (prefix && prefix.includes('../')) {
+      return res.status(400).json({ error: 'Invalid prefix' });
+    }
+    if (!query || query.length < 2) {
+      return res.status(400).json({ error: 'Search query must be at least 2 characters' });
+    }
+  } catch (error: any) {
+    const { message, s3Code, status } = getS3ErrorDetails(error);
+    return res.status(status).json({ error: message, s3Code });
+  }
+
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  res.flushHeaders?.();
+
+  const controller = new AbortController();
+  res.on('close', () => {
+    if (!res.writableEnded) controller.abort();
+  });
+
+  try {
+    for await (const event of s3.searchObjectsStream(bucket, query, {
+      prefix,
+      continuationToken,
+      signal: controller.signal,
+    })) {
+      if (controller.signal.aborted || res.writableEnded) break;
+      res.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
+    }
+  } catch (error: any) {
+    if (error?.name !== 'AbortError' && !controller.signal.aborted && !res.writableEnded) {
+      const { message } = getS3ErrorDetails(error);
+      res.write(`event: error\ndata: ${JSON.stringify({ error: message })}\n\n`);
+    }
+  } finally {
+    if (!res.writableEnded) res.end();
+  }
+});
+
 router.get('/:bucket/search', async (req: Request, res: Response) => {
   try {
     const { bucket } = req.params;
@@ -68,9 +120,16 @@ router.get('/:bucket/search', async (req: Request, res: Response) => {
       return res.json({ results: [], truncated: false });
     }
 
-    const { results, truncated } = await s3.searchObjects(bucket, query, prefix);
+    const controller = new AbortController();
+    res.on('close', () => {
+      if (!res.writableEnded) controller.abort();
+    });
+
+    const { results, truncated } = await s3.searchObjects(bucket, query, prefix, 50, 10000, controller.signal);
+    if (controller.signal.aborted || res.writableEnded) return;
     res.json({ results, truncated });
   } catch (error: any) {
+    if (error?.name === 'AbortError' || res.writableEnded) return;
     console.error('Error searching objects:', error);
     const { message, s3Code, status } = getS3ErrorDetails(error);
     res.status(status).json({ error: message, s3Code });

@@ -505,7 +505,8 @@ export async function searchObjects(
   query: string,
   prefix: string = '',
   maxResults: number = 50,
-  maxScanned: number = 10000
+  maxScanned: number = 10000,
+  signal?: AbortSignal
 ): Promise<{ results: ObjectInfo[]; truncated: boolean }> {
   const client = getS3Client();
   const lowerQuery = query.toLowerCase();
@@ -515,6 +516,7 @@ export async function searchObjects(
   let continuationToken: string | undefined;
 
   do {
+    if (signal?.aborted) break;
     const command = new ListObjectsV2Command({
       Bucket: bucket,
       ...(prefix && { Prefix: prefix }),
@@ -522,16 +524,16 @@ export async function searchObjects(
       ...(continuationToken && { ContinuationToken: continuationToken }),
       MaxKeys: 1000,
     });
-    const response = await client.send(command);
+    const response = await client.send(command, signal ? { abortSignal: signal } : undefined);
 
     for (const obj of response.Contents || []) {
       scanned++;
       const key = obj.Key || '';
       if (!key || key === prefix) continue;
 
-      // Match on the filename part (last segment), not the full path
-      const name = key.split('/').filter(Boolean).pop() || '';
-      if (!name.toLowerCase().includes(lowerQuery)) continue;
+      // Match against the path relative to the search prefix so subfolder names (e.g. "2025/...") also match.
+      const relativeKey = prefix && key.startsWith(prefix) ? key.slice(prefix.length) : key;
+      if (!relativeKey.toLowerCase().includes(lowerQuery)) continue;
 
       if (results.length >= maxResults) {
         truncated = true;
@@ -547,12 +549,141 @@ export async function searchObjects(
     }
 
     continuationToken = response.NextContinuationToken;
-    if (truncated) break;
+    if (truncated || signal?.aborted) break;
   } while (continuationToken && scanned < maxScanned);
 
   if (continuationToken) truncated = true;
 
   return { results, truncated };
+}
+
+export type SearchStreamEvent =
+  | { type: 'batch'; results: ObjectInfo[]; scanned: number }
+  | { type: 'done'; scanned: number; truncated: boolean; nextContinuationToken?: string };
+
+export async function* searchObjectsStream(
+  bucket: string,
+  query: string,
+  opts: {
+    prefix?: string;
+    continuationToken?: string;
+    maxResults?: number;
+    maxScanned?: number;
+    signal?: AbortSignal;
+  } = {}
+): AsyncGenerator<SearchStreamEvent> {
+  const {
+    prefix = '',
+    continuationToken: initialToken,
+    maxResults = 200,
+    maxScanned = 25000,
+    signal,
+  } = opts;
+
+  const client = getS3Client();
+  const lowerQuery = query.toLowerCase();
+  const seen = new Set<string>();
+  let totalMatched = 0;
+  let scanned = 0;
+  let truncated = false;
+
+  const toObjectInfo = (obj: { Key?: string; Size?: number; LastModified?: Date }): ObjectInfo => {
+    const key = obj.Key || '';
+    return {
+      key,
+      size: obj.Size || 0,
+      lastModified: obj.LastModified,
+      isFolder: key.endsWith('/'),
+    };
+  };
+
+  // Stage 1: Prefix Fast-Path (resumable via "p:<token>")
+  const isResumingStage1 = initialToken?.startsWith('p:') ?? false;
+  const isResumingStage2 = initialToken?.startsWith('r:') ?? false;
+  const stage1Token = isResumingStage1 ? initialToken!.slice(2) : undefined;
+
+  if ((!initialToken || isResumingStage1) && !query.startsWith('/') && !signal?.aborted) {
+    try {
+      const fastCmd = new ListObjectsV2Command({
+        Bucket: bucket,
+        Prefix: `${prefix}${query}`,
+        ...(stage1Token && { ContinuationToken: stage1Token }),
+        MaxKeys: maxResults,
+      });
+      const fastRes = await client.send(fastCmd, signal ? { abortSignal: signal } : undefined);
+      const fastMatches: ObjectInfo[] = [];
+      for (const obj of fastRes.Contents || []) {
+        scanned++;
+        const key = obj.Key || '';
+        if (!key || key === prefix || seen.has(key)) continue;
+        seen.add(key);
+        fastMatches.push(toObjectInfo(obj));
+        totalMatched++;
+      }
+      if (fastMatches.length > 0) {
+        yield { type: 'batch', results: fastMatches, scanned };
+      }
+      if (fastRes.NextContinuationToken) {
+        yield {
+          type: 'done',
+          scanned,
+          truncated: true,
+          nextContinuationToken: `p:${fastRes.NextContinuationToken}`,
+        };
+        return;
+      }
+      if (totalMatched >= maxResults) {
+        yield { type: 'done', scanned, truncated: false };
+        return;
+      }
+    } catch (err: any) {
+      if (err?.name === 'AbortError' || signal?.aborted) return;
+      // Non-fatal: continue with full recursive scan
+    }
+  }
+
+  // Stage 2: Progressive recursive scan across pages (resumable via "r:<token>")
+  let token = isResumingStage2 ? initialToken!.slice(2) : !isResumingStage1 ? initialToken : undefined;
+  do {
+    if (signal?.aborted) break;
+    const command = new ListObjectsV2Command({
+      Bucket: bucket,
+      ...(prefix && { Prefix: prefix }),
+      ...(token && { ContinuationToken: token }),
+      MaxKeys: 1000,
+    });
+    const response = await client.send(command, signal ? { abortSignal: signal } : undefined);
+    const pageMatches: ObjectInfo[] = [];
+
+    for (const obj of response.Contents || []) {
+      scanned++;
+      const key = obj.Key || '';
+      if (!key || key === prefix || seen.has(key)) continue;
+
+      const relativeKey = prefix && key.startsWith(prefix) ? key.slice(prefix.length) : key;
+      if (!relativeKey.toLowerCase().includes(lowerQuery)) continue;
+
+      seen.add(key);
+      pageMatches.push(toObjectInfo(obj));
+      totalMatched++;
+    }
+
+    yield { type: 'batch', results: pageMatches, scanned };
+
+    token = response.NextContinuationToken;
+    if (totalMatched >= maxResults || signal?.aborted) break;
+  } while (token && scanned < maxScanned);
+
+  if (token && !signal?.aborted) {
+    truncated = true;
+  }
+
+  yield {
+    type: 'done',
+    scanned,
+    truncated,
+    nextContinuationToken: truncated && token ? `r:${token}` : undefined,
+  };
 }
 
 // Count direct files and subfolders under a prefix without returning full key payloads.

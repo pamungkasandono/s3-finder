@@ -12,6 +12,7 @@ import { Header } from './components/Header';
 import { FileTable } from './components/FileTable';
 import { InspectorPanel } from './components/InspectorPanel';
 import { EmptyState } from './components/EmptyState';
+import { Spinner } from './components/Spinner';
 import { Toast } from './components/Toast';
 import { ContextMenu, ContextMenuItem } from './components/ContextMenu';
 import { UploadProgress } from './components/UploadProgress';
@@ -121,8 +122,10 @@ export default function App() {
   // Search state — when a bucket is selected, search finds files inside it (or current folder)
   const [searchResults, setSearchResults] = useState<S3Object[] | null>(null);
   const [searchTruncated, setSearchTruncated] = useState(false);
-  const [searchScope, setSearchScope] = useState<'folder' | 'bucket'>('folder');
+  const [searchScanned, setSearchScanned] = useState(0);
+  const [searchNextToken, setSearchNextToken] = useState<string | undefined>(undefined);
   const [searching, setSearching] = useState(false);
+  const searchAbortRef = useRef<(() => void) | null>(null);
 
   // Sort state
   const [sortField, setSortField] = useState<SortField>('name');
@@ -361,35 +364,82 @@ export default function App() {
     if (selectedBucket && authenticated) loadObjects();
   }, [selectedBucket, currentPath, authenticated, loadObjects]);
 
-  // When search query changes with a bucket selected, search inside that bucket.
-  const activeSearchPrefix = searchScope === 'folder' ? currentPath : '';
+  const stopSearch = useCallback(() => {
+    searchAbortRef.current?.();
+    searchAbortRef.current = null;
+    setSearching(false);
+  }, []);
 
-  // Clears results when query is emptied so the normal folder view returns.
-  useEffect(() => {
+  // Progressive SSE S3 search runs explicitly on Enter or clicking "Search" (or "Scan more").
+  const handleDeepSearch = useCallback((continuationToken?: string) => {
     const trimmed = searchQuery.trim();
-    if (!selectedBucket || trimmed.length < 2) {
-      setSearchResults(null);
+    if (!selectedBucket || trimmed.length < 2) return;
+    const prefix = currentPath;
+
+    searchAbortRef.current?.();
+    searchAbortRef.current = null;
+
+    const baseScanned = continuationToken ? searchScanned : 0;
+    if (!continuationToken) {
+      setSearchResults([]);
+      setSearchScanned(0);
       setSearchTruncated(false);
-      setSearching(false);
-      return;
+      setSearchNextToken(undefined);
     }
-    let cancelled = false;
+
     setSearching(true);
-    api.searchObjects(selectedBucket, trimmed, activeSearchPrefix || undefined)
-      .then(({ results, truncated }) => {
-        if (cancelled) return;
-        setSearchResults(results);
+    const abort = api.searchObjectsStream(selectedBucket, trimmed, {
+      prefix: prefix || undefined,
+      continuationToken,
+      onBatch: (batch, scanned) => {
+        setSearchScanned(baseScanned + scanned);
+        if (batch.length > 0) {
+          setSearchResults(prev => {
+            const existing = prev ?? [];
+            const seen = new Set(existing.map(o => o.key));
+            const next = [...existing];
+            for (const item of batch) {
+              if (!seen.has(item.key)) {
+                seen.add(item.key);
+                next.push(item);
+              }
+            }
+            return next;
+          });
+        }
+      },
+      onDone: ({ scanned, truncated, nextContinuationToken }) => {
+        searchAbortRef.current = null;
+        setSearchScanned(baseScanned + scanned);
         setSearchTruncated(truncated);
+        setSearchNextToken(nextContinuationToken);
         setSearching(false);
-      })
-      .catch(err => {
-        if (cancelled || err.code === 'CANCELLED') return;
-        setSearchResults(null);
-        setSearchTruncated(false);
+      },
+      onError: (msg) => {
+        searchAbortRef.current = null;
         setSearching(false);
-      });
-    return () => { cancelled = true; };
-  }, [selectedBucket, searchQuery, activeSearchPrefix]);
+        showToastMsg(msg || 'Search failed', 'error');
+      },
+    });
+    searchAbortRef.current = abort;
+  }, [selectedBucket, searchQuery, currentPath, searchScanned]);
+
+  // Reset active stream & results whenever query, bucket, or folder changes.
+  useEffect(() => {
+    searchAbortRef.current?.();
+    searchAbortRef.current = null;
+    setSearchResults(null);
+    setSearchTruncated(false);
+    setSearchScanned(0);
+    setSearchNextToken(undefined);
+    setSearching(false);
+  }, [searchQuery, selectedBucket, currentPath]);
+
+  useEffect(() => {
+    return () => {
+      searchAbortRef.current?.();
+    };
+  }, []);
 
   useEffect(() => {
     navigationStateRef.current = { bucket: selectedBucket, path: currentPath };
@@ -930,7 +980,7 @@ export default function App() {
     setCurrentPath(folderPath);
   }, []);
 
-  // When search is active, show search results instead of the current folder
+  // When S3 search results exist, show them; otherwise show the current folder objects.
   const sourceObjects = searchResults ?? objects;
 
   const displayObjects = useMemo(() => {
@@ -1139,7 +1189,7 @@ export default function App() {
   }
 
   // Authenticated - show app
-  const fileTableResetKey = `${selectedBucket ?? ''}\0${currentPath}\0${searchResults !== null ? `s:${searchScope}:${searchQuery}` : 'b'}\0${sortField}\0${sortDirection}`;
+  const fileTableResetKey = `${selectedBucket ?? ''}\0${currentPath}\0${searchResults !== null ? `s:${searchQuery}` : 'b'}\0${sortField}\0${sortDirection}`;
 
   return (
     <div className="h-screen flex bg-background overflow-hidden">
@@ -1182,6 +1232,7 @@ export default function App() {
           selectedBucket={selectedBucket}
           currentPath={currentPath}
           loading={loading}
+          busy={loading || searching || loadingMore || loadingAll || countingFolder}
           onOpenSidebar={() => setSidebarOpen(true)}
           onGoBack={handleGoBack}
           onNavigateToRoot={() => setCurrentPath('')}
@@ -1196,56 +1247,83 @@ export default function App() {
         <UploadProgress uploading={uploading} progress={uploadProgress} fileLabel={uploadFileLabel} />
         <DropOverlay isDragActive={isDragActive} />
 
-        {/* Dedicated Object Search Toolbar (separated from Sidebar bucket filter) */}
+        {/* Dedicated Object Search Toolbar (scoped to active breadcrumb path) */}
         {selectedBucket && activeConnection && (
           <div className="flex flex-wrap items-center justify-between gap-2 px-3 sm:px-4 py-1.5 border-b border-border bg-background-secondary/50 flex-shrink-0">
-            <div className="flex items-center gap-2 flex-1 min-w-[200px] max-w-md relative">
-              <Search className="w-3.5 h-3.5 text-foreground-muted absolute left-2.5 pointer-events-none" />
-              <input
-                type="search"
-                value={searchQuery}
-                onChange={e => setSearchQuery(e.target.value)}
-                placeholder={currentPath ? `Search in /${currentPath}…` : `Search objects in ${selectedBucket}…`}
-                className="input h-7 text-xs pl-8 pr-7 !rounded-md"
-                aria-label="Search objects"
-                autoComplete="off"
-                spellCheck="false"
-              />
-              {searchQuery && (
-                <button
-                  type="button"
-                  onClick={() => setSearchQuery('')}
-                  className="absolute right-2 text-foreground-muted hover:text-foreground"
-                  aria-label="Clear object search"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              )}
+            <div className="flex items-center flex-1 min-w-[220px] max-w-lg">
+              <div className="flex items-center gap-2 flex-1 min-w-0 h-7 px-2.5 rounded-l-md border border-r-0 border-border bg-background hover:border-border-hover focus-within:border-accent-pink transition-colors">
+                <Search className="w-3.5 h-3.5 text-foreground-muted flex-shrink-0" aria-hidden="true" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={e => setSearchQuery(e.target.value)}
+                  onKeyDown={e => {
+                    if (e.key === 'Enter' && searchQuery.trim().length >= 2) {
+                      e.preventDefault();
+                      handleDeepSearch();
+                    } else if (e.key === 'Escape' && searchQuery) {
+                      e.preventDefault();
+                      setSearchQuery('');
+                    }
+                  }}
+                  placeholder={currentPath ? `Search in /${currentPath}…` : `Search in ${selectedBucket}…`}
+                  className="flex-1 min-w-0 bg-transparent border-0 outline-none text-xs text-foreground placeholder:text-foreground-muted"
+                  aria-label="Search objects"
+                  autoComplete="off"
+                  spellCheck="false"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    className="text-foreground-muted hover:text-foreground flex-shrink-0"
+                    aria-label="Clear object search"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => handleDeepSearch()}
+                disabled={searchQuery.trim().length < 2 || searching}
+                className="btn btn-secondary h-7 px-3 text-xs rounded-l-none rounded-r-md flex-shrink-0"
+                title="Search recursively in current folder (Enter)"
+              >
+                Search
+              </button>
             </div>
 
             <div className="flex items-center gap-2 text-xs">
-              {searchResults !== null && !searching && (
-                <span className="text-foreground-secondary tabular-nums">
-                  {displayObjects.length}{searchTruncated ? '+' : ''} {displayObjects.length === 1 ? 'result' : 'results'}
-                </span>
-              )}
-              {currentPath && (
-                <div className="inline-flex items-center rounded-md border border-border bg-background p-0.5">
+              {searching ? (
+                <div className="flex items-center gap-2 text-foreground-secondary tabular-nums">
+                  <Spinner className="w-3.5 h-3.5 text-accent-pink" label="Scanning S3" />
+                  <span>
+                    Scanning… {searchScanned.toLocaleString()} objects · {displayObjects.length} {displayObjects.length === 1 ? 'match' : 'matches'}
+                  </span>
                   <button
                     type="button"
-                    onClick={() => setSearchScope('folder')}
-                    className={`px-2 py-0.5 rounded text-[11px] transition-colors ${searchScope === 'folder' ? 'bg-accent-purple text-white' : 'text-foreground-muted hover:text-foreground'}`}
-                    title={`Search inside /${currentPath}`}
+                    onClick={stopSearch}
+                    className="text-accent-red hover:underline font-medium"
                   >
-                    This folder
+                    Stop
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => setSearchScope('bucket')}
-                    className={`px-2 py-0.5 rounded text-[11px] transition-colors ${searchScope === 'bucket' ? 'bg-accent-purple text-white' : 'text-foreground-muted hover:text-foreground'}`}
-                  >
-                    Entire bucket
-                  </button>
+                </div>
+              ) : searchResults !== null && (
+                <div className="flex items-center gap-2 tabular-nums">
+                  <span className="text-foreground-secondary">
+                    {displayObjects.length}{searchTruncated ? '+' : ''} {displayObjects.length === 1 ? 'result' : 'results'}
+                    <span className="text-foreground-muted"> (scanned {searchScanned.toLocaleString()})</span>
+                  </span>
+                  {searchNextToken && (
+                    <button
+                      type="button"
+                      onClick={() => handleDeepSearch(searchNextToken)}
+                      className="text-accent-purple hover:underline font-medium"
+                    >
+                      Scan more
+                    </button>
+                  )}
                 </div>
               )}
             </div>
@@ -1302,9 +1380,24 @@ export default function App() {
             <div className="flex-1 min-h-0 overflow-y-auto">
               <EmptyState icon={Database} title="No bucket selected" description="Select a bucket from the sidebar" />
             </div>
-          ) : searching ? (
-            <div className="flex-1 min-h-0 overflow-y-auto">
-              <EmptyState icon={Database} title="Searching..." description="" />
+          ) : searching && (!searchResults || displayObjects.length === 0) ? (
+            <div className="flex-1 min-h-0 flex flex-col items-center justify-center gap-3 p-6 text-center">
+              <Spinner className="w-6 h-6 text-accent-pink" label="Searching S3" />
+              <div className="space-y-1">
+                <p className="text-sm font-medium text-foreground">
+                  Searching S3 for &ldquo;{searchQuery.trim()}&rdquo;…
+                </p>
+                <p className="text-xs text-foreground-muted tabular-nums">
+                  Scanning {currentPath ? `/${currentPath}` : 'entire bucket'} · {searchScanned.toLocaleString()} objects
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={stopSearch}
+                className="btn btn-secondary h-7 px-3 text-xs mt-1"
+              >
+                Stop
+              </button>
             </div>
           ) : searchResults && displayObjects.length === 0 ? (
             <div className="flex-1 min-h-0 overflow-y-auto">
@@ -1378,7 +1471,10 @@ export default function App() {
                 </span>
               ) : (
                 <span className="inline-flex items-center gap-2 tabular-nums">
-                  <span>{objects.length.toLocaleString()}+ items loaded</span>
+                  <span className="inline-flex items-center gap-1.5 text-accent-yellow">
+                    <span className="w-1.5 h-1.5 rounded-full bg-accent-yellow" aria-hidden="true" />
+                    Partial · {objects.length.toLocaleString()}+ loaded
+                  </span>
                   <button
                     type="button"
                     onClick={handleCountFolder}

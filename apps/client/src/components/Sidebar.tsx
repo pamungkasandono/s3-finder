@@ -14,8 +14,7 @@ import {
     X,
     RefreshCw,
     ArrowDownCircle,
-    ChevronDown,
-    Server,
+    ChevronUp,
 } from 'lucide-react';
 import type { Bucket, DesktopUpdateState } from '../types';
 import type { Connection } from '../api';
@@ -146,77 +145,8 @@ export function Sidebar({
                 </div>
             </div>
 
-            {/* Quick Connection Switcher */}
-            {onOpenConnections && (
-                <div className="px-2.5 pt-2.5 pb-1 flex-shrink-0 relative" ref={idPrefix === 'desktop' ? switcherRef : undefined}>
-                    <button
-                        type="button"
-                        onClick={() => {
-                            if (connections.length > 0 && onSwitchConnection) {
-                                setSwitcherOpen(prev => !prev);
-                            } else {
-                                onOpenConnections();
-                            }
-                        }}
-                        className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md border border-border bg-background hover:border-border-hover text-xs transition-colors cursor-pointer"
-                        tabIndex={collapsed ? -1 : 0}
-                        aria-expanded={switcherOpen}
-                        aria-label="Switch S3 connection"
-                    >
-                        <div className="flex items-center gap-2 min-w-0">
-                            <Server className="w-3.5 h-3.5 text-accent-purple flex-shrink-0" />
-                            <div className="min-w-0 text-left">
-                                <div className="truncate font-medium text-foreground">
-                                    {activeConnection?.name || 'No connection'}
-                                </div>
-                                {activeConnection?.region && (
-                                    <div className="text-[10px] font-mono text-foreground-muted truncate">
-                                        {activeConnection.region}
-                                    </div>
-                                )}
-                            </div>
-                        </div>
-                        <ChevronDown className={`w-3.5 h-3.5 text-foreground-muted flex-shrink-0 transition-transform ${switcherOpen ? 'rotate-180' : ''}`} />
-                    </button>
-
-                    {switcherOpen && idPrefix === 'desktop' && (
-                        <div className="absolute left-2.5 right-2.5 top-full mt-1 z-40 rounded-md border border-border bg-background-secondary shadow-xl py-1 max-h-64 overflow-y-auto">
-                            {connections.map((conn) => {
-                                const isActive = conn.id === activeConnection?.id;
-                                return (
-                                    <button
-                                        key={conn.id}
-                                        type="button"
-                                        onClick={() => {
-                                            setSwitcherOpen(false);
-                                            if (!isActive) onSwitchConnection?.(conn.id);
-                                        }}
-                                        className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 text-xs text-left hover:bg-background-hover transition-colors ${isActive ? 'text-foreground font-medium bg-background-tertiary/60' : 'text-foreground-secondary'}`}
-                                    >
-                                        <span className="truncate">{conn.name}</span>
-                                        {isActive && <Check className="w-3.5 h-3.5 text-accent-purple flex-shrink-0" />}
-                                    </button>
-                                );
-                            })}
-                            <div className="my-1 border-t border-border" />
-                            <button
-                                type="button"
-                                onClick={() => {
-                                    setSwitcherOpen(false);
-                                    onOpenConnections();
-                                }}
-                                className="w-full flex items-center gap-2 px-2.5 py-1.5 text-xs text-foreground-muted hover:text-foreground hover:bg-background-hover transition-colors"
-                            >
-                                <Settings className="w-3.5 h-3.5 flex-shrink-0" />
-                                <span>Manage connections…</span>
-                            </button>
-                        </div>
-                    )}
-                </div>
-            )}
-
             {/* Filter Buckets (always dedicated to buckets) */}
-            <div className="px-2.5 pt-1.5 pb-1 flex-shrink-0">
+            <div className="px-2.5 pt-2.5 pb-1 flex-shrink-0">
                 <input
                     id={`${idPrefix}-bucket-search`}
                     type="search"
@@ -281,10 +211,62 @@ export function Sidebar({
             {/* Bottom section */}
             <div className="flex-shrink-0 border-t border-border px-2.5 py-1.5 pb-safe">
                 {onOpenConnections && (
-                    <button onClick={onOpenConnections} className="w-full flex items-center gap-2 h-8 px-2.5 text-foreground-muted hover:text-foreground text-xs transition-colors cursor-pointer rounded-md hover:bg-background-hover" tabIndex={collapsed ? -1 : 0}>
-                        <Settings className="w-3.5 h-3.5 flex-shrink-0" />
-                        <span className="flex-1 truncate text-left">Manage Connections</span>
-                    </button>
+                    <div className="relative" ref={idPrefix === 'desktop' ? switcherRef : undefined}>
+                        <button
+                            type="button"
+                            onClick={() => {
+                                if (connections.length > 0 && onSwitchConnection && idPrefix === 'desktop') {
+                                    setSwitcherOpen(prev => !prev);
+                                } else {
+                                    onOpenConnections();
+                                }
+                            }}
+                            className="w-full flex items-center gap-2 h-8 px-2.5 text-foreground-muted hover:text-foreground text-xs transition-colors cursor-pointer rounded-md hover:bg-background-hover"
+                            tabIndex={collapsed ? -1 : 0}
+                            aria-expanded={idPrefix === 'desktop' ? switcherOpen : undefined}
+                            aria-label="Switch or manage connections"
+                        >
+                            <Settings className="w-3.5 h-3.5 flex-shrink-0" />
+                            <span className="flex-1 truncate text-left">{activeConnection?.name || 'Connections'}</span>
+                            {connections.length > 0 && onSwitchConnection && idPrefix === 'desktop' && (
+                                <ChevronUp className={`w-3.5 h-3.5 flex-shrink-0 transition-transform ${switcherOpen ? 'rotate-180' : ''}`} />
+                            )}
+                        </button>
+
+                        {switcherOpen && idPrefix === 'desktop' && (
+                            <div className="absolute left-0 right-0 bottom-full mb-1 z-40 rounded-md border border-border bg-background-secondary shadow-xl py-1 max-h-64 overflow-y-auto">
+                                {connections.map((conn) => {
+                                    const isActive = conn.id === activeConnection?.id;
+                                    return (
+                                        <button
+                                            key={conn.id}
+                                            type="button"
+                                            onClick={() => {
+                                                setSwitcherOpen(false);
+                                                if (!isActive) onSwitchConnection?.(conn.id);
+                                            }}
+                                            className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 text-xs text-left hover:bg-background-hover transition-colors ${isActive ? 'text-foreground font-medium bg-background-tertiary/60' : 'text-foreground-secondary'}`}
+                                        >
+                                            <span className="truncate">{conn.name}</span>
+                                            {isActive && <Check className="w-3.5 h-3.5 text-accent-purple flex-shrink-0" />}
+                                        </button>
+                                    );
+                                })}
+                                <div className="my-1 border-t border-border" />
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setSwitcherOpen(false);
+                                        onOpenConnections();
+                                    }}
+                                    className="w-full flex items-center gap-2 px-2.5 py-1.5 text-xs text-foreground-muted hover:text-foreground hover:bg-background-hover transition-colors"
+                                >
+                                    <Settings className="w-3.5 h-3.5 flex-shrink-0" />
+                                    <span>Manage connections…</span>
+                                </button>
+                            </div>
+                        )}
+                    </div>
                 )}
                 {onOpenUpdateModal && (
                     <button

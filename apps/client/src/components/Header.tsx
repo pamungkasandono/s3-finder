@@ -5,6 +5,7 @@ interface HeaderProps {
     selectedBucket: string | null;
     currentPath: string;
     loading: boolean;
+    busy?: boolean;
     onOpenSidebar: () => void;
     onGoBack: () => void;
     onNavigateToRoot: () => void;
@@ -19,6 +20,7 @@ export function Header({
     selectedBucket,
     currentPath,
     loading,
+    busy,
     onOpenSidebar,
     onGoBack,
     onNavigateToRoot,
@@ -71,7 +73,12 @@ export function Header({
     };
 
     return (
-        <header className="h-12 flex items-center justify-between gap-3 px-2.5 sm:px-4 border-b border-border bg-background-secondary flex-shrink-0" role="banner">
+        <header className="relative h-12 flex items-center justify-between gap-3 px-2.5 sm:px-4 border-b border-border bg-background-secondary flex-shrink-0" role="banner">
+            {(busy ?? loading) && (
+                <div className="absolute bottom-0 left-0 right-0 h-[2px] bg-border/40 overflow-hidden pointer-events-none" aria-hidden="true">
+                    <div className="loading-bar-indeterminate" />
+                </div>
+            )}
             {/* Left Section - Full-width Breadcrumb Navigation */}
             <div className="flex items-center gap-1.5 min-w-0 flex-1">
                 <button

@@ -1,6 +1,7 @@
 import { useRef, useState, useCallback, useEffect, useLayoutEffect, useMemo, memo } from 'react';
 import { FixedSizeList as List, type ListOnItemsRenderedProps } from 'react-window';
 import { MoreHorizontal, Check, ArrowUp, ArrowDown } from 'lucide-react';
+import { Spinner } from './Spinner';
 import type { S3Object, SortField, SortDirection } from '../types';
 import { formatBytes, formatDate } from '../utils/formatters';
 import { getFileName, getParentPrefix, getFileTypeLabel, getFileIcon } from '../utils/fileUtils';
@@ -359,26 +360,58 @@ export function FileTable({
 
     if (loading && objects.length === 0) {
         return (
-            <div className="h-full overflow-y-auto p-3 sm:p-4 space-y-2" role="status" aria-label="Loading files">
-                {[...Array(5)].map((_, i) => (
-                    <div
-                        key={i}
-                        className="flex items-center gap-3 p-3 stagger-item"
-                        style={{ animationDelay: `${i * 40}ms` }}
-                        aria-hidden="true"
-                    >
-                        <div className="w-8 h-8 skeleton rounded" />
-                        <div className="flex-1 h-4 skeleton" />
-                        <div className="w-16 h-4 skeleton hidden sm:block" />
-                    </div>
-                ))}
+            <div className="h-full flex flex-col overflow-hidden" role="status" aria-label="Loading files">
+                <div className="flex items-center flex-shrink-0 border-b border-border bg-background-secondary text-[11px] font-medium text-foreground-muted uppercase tracking-wider">
+                    <div className="w-10 pl-2 py-2 flex-shrink-0" />
+                    <div className="flex-1 min-w-0 px-2 sm:px-3 py-2">Name</div>
+                    <div className="w-20 hidden lg:flex justify-start px-2 py-2 flex-shrink-0">Type</div>
+                    <div className="w-24 hidden sm:flex justify-end px-2 py-2 flex-shrink-0">Size</div>
+                    <div className="w-32 hidden md:flex justify-end px-2 py-2 flex-shrink-0">Modified</div>
+                    <div className="w-12 py-2 flex-shrink-0" />
+                </div>
+                <div className="flex-1 overflow-hidden divide-y divide-border">
+                    {[...Array(8)].map((_, i) => (
+                        <div
+                            key={i}
+                            className="flex items-center h-10 stagger-item"
+                            style={{ animationDelay: `${i * 30}ms` }}
+                            aria-hidden="true"
+                        >
+                            <div className="w-10 flex justify-center pl-2 flex-shrink-0">
+                                <div className="w-4 h-4 skeleton rounded" />
+                            </div>
+                            <div className="flex-1 min-w-0 flex items-center gap-2 px-2 sm:px-3">
+                                <div className="w-4 h-4 skeleton rounded flex-shrink-0" />
+                                <div className="h-3.5 skeleton" style={{ width: `${38 + (i % 4) * 14}%` }} />
+                            </div>
+                            <div className="w-20 hidden lg:flex px-2 flex-shrink-0">
+                                <div className="h-3 w-12 skeleton" />
+                            </div>
+                            <div className="w-24 hidden sm:flex justify-end px-2 flex-shrink-0">
+                                <div className="h-3 w-14 skeleton" />
+                            </div>
+                            <div className="w-32 hidden md:flex justify-end px-2 flex-shrink-0">
+                                <div className="h-3 w-20 skeleton" />
+                            </div>
+                            <div className="w-12 flex-shrink-0" />
+                        </div>
+                    ))}
+                </div>
                 <span className="sr-only">Loading file list...</span>
             </div>
         );
     }
 
     return (
-        <div className="h-full flex flex-col overflow-hidden" role="grid" aria-label="Files and folders" aria-rowcount={objects.length}>
+        <div className="relative h-full flex flex-col overflow-hidden" role="grid" aria-label="Files and folders" aria-rowcount={objects.length}>
+            {loading && objects.length > 0 && (
+                <div className="absolute inset-0 z-20 flex items-center justify-center pointer-events-none">
+                    <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-md border border-border bg-background-secondary/95 shadow-lg text-xs font-medium text-foreground">
+                        <Spinner className="w-3.5 h-3.5 text-accent-pink" label="Loading" />
+                        <span>Loading…</span>
+                    </div>
+                </div>
+            )}
             {/* Header with sortable columns */}
             <div
                 className="flex items-center flex-shrink-0 border-b border-border bg-background-secondary text-[11px] font-medium text-foreground-muted uppercase tracking-wider"
@@ -407,7 +440,7 @@ export function FileTable({
             </div>
 
             {/* Virtualized list */}
-            <div ref={setListContainer} className="flex-1 min-h-0 overflow-hidden">
+            <div ref={setListContainer} className={`flex-1 min-h-0 overflow-hidden transition-opacity duration-150 ${loading && objects.length > 0 ? 'opacity-45 pointer-events-none' : ''}`}>
                 {listHeight > 0 && (
                     <List
                         ref={listRef}
@@ -426,13 +459,14 @@ export function FileTable({
                 )}
             </div>
 
-            {loadingMore && (
-                <div className="flex items-center justify-center py-2.5 border-t border-border bg-background-secondary/40 text-foreground-muted text-sm flex-shrink-0">
-                    <svg className="w-4 h-4 animate-spin mr-2" viewBox="0 0 24 24" fill="none">
-                        <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                        <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
-                    </svg>
-                    Loading more...
+            {loadingMore ? (
+                <div className="flex items-center justify-center py-2 border-t border-border bg-background-secondary/60 text-foreground-muted text-xs flex-shrink-0">
+                    <Spinner className="w-3.5 h-3.5 mr-2 text-accent-pink" label="Loading more" />
+                    <span>Loading more items…</span>
+                </div>
+            ) : hasMore && (
+                <div className="flex items-center justify-center py-1.5 border-t border-border bg-background-secondary/40 text-foreground-muted text-[11px] flex-shrink-0 tabular-nums">
+                    Showing first {objects.length.toLocaleString()} items — scroll to load more
                 </div>
             )}
         </div>

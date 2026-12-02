@@ -321,6 +321,70 @@ export async function searchObjects(
   return { results: data.results, truncated: Boolean(data.truncated) };
 }
 
+export function searchObjectsStream(
+  bucket: string,
+  query: string,
+  opts: {
+    prefix?: string;
+    continuationToken?: string;
+    onBatch: (results: S3Object[], scanned: number) => void;
+    onDone: (info: { scanned: number; truncated: boolean; nextContinuationToken?: string }) => void;
+    onError: (message: string) => void;
+  }
+): () => void {
+  const params = new URLSearchParams({ q: query });
+  if (opts.prefix) params.set('prefix', opts.prefix);
+  if (opts.continuationToken) params.set('continuationToken', opts.continuationToken);
+
+  const url = `${API_BASE}/objects/${encodeURIComponent(bucket)}/search/stream?${params}`;
+  const es = new EventSource(url);
+  let finished = false;
+
+  es.addEventListener('batch', (e) => {
+    if (finished) return;
+    try {
+      const payload = JSON.parse((e as MessageEvent).data) as { results: S3Object[]; scanned: number };
+      opts.onBatch(payload.results || [], payload.scanned || 0);
+    } catch { /* ignore malformed chunk */ }
+  });
+
+  es.addEventListener('done', (e) => {
+    if (finished) return;
+    finished = true;
+    es.close();
+    try {
+      const payload = JSON.parse((e as MessageEvent).data) as {
+        scanned: number;
+        truncated: boolean;
+        nextContinuationToken?: string;
+      };
+      opts.onDone(payload);
+    } catch {
+      opts.onDone({ scanned: 0, truncated: false });
+    }
+  });
+
+  es.addEventListener('error', (e) => {
+    if (finished) return;
+    finished = true;
+    es.close();
+    const data = (e as MessageEvent)?.data;
+    if (typeof data === 'string' && data) {
+      try {
+        const parsed = JSON.parse(data) as { error?: string };
+        opts.onError(parsed.error || 'Search failed');
+        return;
+      } catch { /* fallback below */ }
+    }
+    opts.onError('Search connection interrupted');
+  });
+
+  return () => {
+    finished = true;
+    es.close();
+  };
+}
+
 export interface FolderCount {
   files: number;
   folders: number;

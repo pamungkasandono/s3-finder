@@ -10,9 +10,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 - **Collapsible Object Inspector Panel (`InspectorPanel`)**: Single-clicking any file or folder opens a right-side inspector with S3 URI/Key copy, metadata, Content-Type, custom headers, and 1-click actions (Preview/Open, Download, Rename, Delete).
-- **Quick Connection Switcher & Breadcrumb S3 Path Copy**: Added a 1-click connection switcher dropdown at the top of the sidebar and a copy `s3://` path button next to full-width header breadcrumbs.
-- **Dedicated Object Search Toolbar & Status Bar**: Separated object search (with inline folder/bucket scope toggle) from the sidebar bucket filter, and added a bottom workspace status bar with active connection, item counts, and shortcut hints.
+- **Quick Connection Switcher & Breadcrumb S3 Path Copy**: Replaced the single-action sidebar connection button with an upward-opening connection switcher dropdown (including a "Manage connections…" link) and added a copy `s3://` path button next to full-width header breadcrumbs.
+- **SSE Progressive Streaming Search (`Prefix Fast-Path` + `Stop` + `Scan more`)**: Replaced blocking search with real-time Server-Sent Events (`/search/stream`) via an attached Search input+button bar scoped to the active breadcrumb path, streaming prefix matches first and recursive S3 pages live into the table with `Stop` and `Scan more`.
 - **Table Keyboard Navigation**: Added `ArrowUp`/`ArrowDown` row navigation, `Enter` open/preview, `Backspace` parent folder, `F2` rename, `Delete`, `Escape`, and `Ctrl/Cmd+A` select all.
+
+- **Loading & Partial-Data Clarity**: Added an indeterminate top activity bar during loads/searches/pagination, table-aligned skeleton rows, dimmed refresh overlay (`Loading…`), animated S3 search state with Cancel button, and clear `Partial · N+ loaded` indicators so incomplete lists are never mistaken for complete results.
 
 ### Changed
 - **Monozukuri Visual & Ergonomic Refinement**: Aligned sidebar and header heights (`48px`), switched to a neutral slate/indigo developer palette, restored thin scrollbars, unified vector icons and `rounded-md` controls, right-aligned numeric table columns, and removed hover spin/glow gimmicks.
@@ -41,6 +43,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Multi-OS GitHub Actions Release Pipeline**: Added `.github/workflows/release.yml` to build and publish macOS (`.dmg`, `.zip`), Windows (`.exe`), and Linux (`.AppImage`) installers with SHA-256 checksums and extracted release notes on tag push.
 - **Centralized Release Script (`npm run release`)**: Added `scripts/release.mjs` to validate `CHANGELOG.md`, sync versions across all packages, run builds, commit, and tag releases from a single command.
 - **Fork UI & Navigation Enhancements**: Added file details modal with S3 URI copy, folder-scoped search with path context, folder item count (including on-demand count for paginated folders), partial client-side sort indicator with cancellable load-all, copy connection action with server-side credential reuse, and sort direction icons with a type column and full timestamp tooltips.
+
+- **Loading & Partial-Data Clarity**: Added an indeterminate top activity bar during loads/searches/pagination, table-aligned skeleton rows, dimmed refresh overlay (`Loading…`), animated S3 search state with Cancel button, and clear `Partial · N+ loaded` indicators so incomplete lists are never mistaken for complete results.
 
 ### Changed
 - **Personal Desktop Project Direction**: Reset versioning to `0.1.0` for early-stage desktop development and removed upstream GitHub icon links from the UI.
