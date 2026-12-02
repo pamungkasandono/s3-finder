@@ -8,6 +8,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-02
+
+### Fixed
+- **Auto-Updater Asset Naming**: Set hyphenated, space-free `artifactName` patterns for Windows (`S3-Explorer-Setup-${version}.${ext}`), macOS, and Linux (`S3-Explorer-${version}-${arch}.${ext}`) so GitHub Release asset URLs match `electron-updater` metadata (`latest*.yml`) without 404 errors.
+
 ## [0.1.1] - 2026-12-02
 
 ### Fixed
