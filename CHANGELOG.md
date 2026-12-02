@@ -8,6 +8,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-02
+
+### Added
+- **SSE Progressive Streaming Search (`Prefix Fast-Path` + `Stop` + `Scan more`)**: Replaced blocking search with real-time Server-Sent Events (`/search/stream`) via an attached Search input+button bar scoped to the active breadcrumb path, streaming prefix matches first and recursive S3 pages live into the table with `Stop` and `Scan more`.
+- **Loading & Partial-Data Clarity**: Added an indeterminate top activity bar during loads/searches/pagination, table-aligned skeleton rows, dimmed refresh overlay (`Loading…`), and clear `Partial · N+ loaded` indicators so incomplete lists are never mistaken for complete results.
+- **Footer Connection Switcher**: Replaced the sidebar footer connection item with an upward-opening connection switcher dropdown.
+
+### Changed
+- **Unified Click-to-Inspect & Minimal Bottom Bar**: Standardized item details and actions on single-click `InspectorPanel` and double-click open/preview (removing redundant row `...` overflow menus and modal `FileDetailsModal`), and simplified the bottom bar to show only folder item counts.
+
 ## [0.2.0] - 2026-12-02
 
 ### Added
@@ -48,8 +58,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Multi-OS GitHub Actions Release Pipeline**: Added `.github/workflows/release.yml` to build and publish macOS (`.dmg`, `.zip`), Windows (`.exe`), and Linux (`.AppImage`) installers with SHA-256 checksums and extracted release notes on tag push.
 - **Centralized Release Script (`npm run release`)**: Added `scripts/release.mjs` to validate `CHANGELOG.md`, sync versions across all packages, run builds, commit, and tag releases from a single command.
 - **Fork UI & Navigation Enhancements**: Added file details modal with S3 URI copy, folder-scoped search with path context, folder item count (including on-demand count for paginated folders), partial client-side sort indicator with cancellable load-all, copy connection action with server-side credential reuse, and sort direction icons with a type column and full timestamp tooltips.
-
-- **Loading & Partial-Data Clarity**: Added an indeterminate top activity bar during loads/searches/pagination, table-aligned skeleton rows, dimmed refresh overlay (`Loading…`), animated S3 search state with Cancel button, and clear `Partial · N+ loaded` indicators so incomplete lists are never mistaken for complete results.
 
 ### Changed
 - **Personal Desktop Project Direction**: Reset versioning to `0.1.0` for early-stage desktop development and removed upstream GitHub icon links from the UI.
