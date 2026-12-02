@@ -70,10 +70,16 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release create "${GITHUB_REF_NAME}" \
-            --draft \
-            --title "S3 Explorer ${GITHUB_REF_NAME}" \
-            --notes-file release-notes.md
+          if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
+            gh release edit "${GITHUB_REF_NAME}" \
+              --title "S3 Explorer ${GITHUB_REF_NAME}" \
+              --notes-file release-notes.md
+          else
+            gh release create "${GITHUB_REF_NAME}" \
+              --draft \
+              --title "S3 Explorer ${GITHUB_REF_NAME}" \
+              --notes-file release-notes.md
+          fi
 
   build:
     needs: prepare
@@ -158,6 +164,7 @@ jobs:
       - name: Upload assets and publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
         run: |
           gh release upload "${GITHUB_REF_NAME}" artifacts/* --clobber
           gh release edit "${GITHUB_REF_NAME}" --draft=false --latest
