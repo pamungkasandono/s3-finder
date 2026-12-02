@@ -175,7 +175,7 @@ function createMainWindow(url?: string): BrowserWindow {
     minWidth: 960,
     minHeight: 640,
     backgroundColor: '#13111c',
-    show: true,
+    show: false,
     title: 'S3 Explorer',
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
@@ -183,6 +183,12 @@ function createMainWindow(url?: string): BrowserWindow {
       nodeIntegration: false,
       sandbox: true,
     },
+  });
+
+  win.once('ready-to-show', () => {
+    if (!win.isDestroyed()) {
+      win.show();
+    }
   });
 
   win.webContents.setWindowOpenHandler(({ url: targetUrl }) => {
