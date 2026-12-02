@@ -61,8 +61,9 @@ export function extractChangelogSection(markdown, version) {
 }
 
 function run(cmd, args, cwd = REPO_ROOT) {
-  const resolved = process.platform === 'win32' && (cmd === 'npm' || cmd === 'npx') ? `${cmd}.cmd` : cmd;
-  return execFileSync(resolved, args, { cwd, stdio: 'inherit', shell: process.platform === 'win32' });
+  const needsShell = process.platform === 'win32' && (cmd === 'npm' || cmd === 'npx');
+  const resolved = needsShell ? `${cmd}.cmd` : cmd;
+  return execFileSync(resolved, args, { cwd, stdio: 'inherit', shell: needsShell });
 }
 
 function runCapture(cmd, args, cwd = REPO_ROOT) {
