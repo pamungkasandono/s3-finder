@@ -63,6 +63,7 @@
       "category": "public.app-category.developer-tools",
       "icon": "build/icon.icns",
       "identity": null,
+      "artifactName": "S3-Explorer-${version}-${arch}.${ext}",
       "target": [
         {
           "target": "dmg",
@@ -81,6 +82,7 @@
     "linux": {
       "icon": "build/icon.png",
       "category": "Utility",
+      "artifactName": "S3-Explorer-${version}-${arch}.${ext}",
       "target": [
         {
           "target": "AppImage",
@@ -93,6 +95,7 @@
     "win": {
       "icon": "build/icon.png",
       "signAndEditExecutable": false,
+      "artifactName": "S3-Explorer-Setup-${version}.${ext}",
       "target": [
         {
           "target": "nsis",
