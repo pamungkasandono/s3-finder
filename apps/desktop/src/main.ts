@@ -1,6 +1,7 @@
 import { app, BrowserWindow, Menu, shell, dialog, type MenuItemConstructorOptions } from 'electron';
 import path from 'path';
 import { fileURLToPath, pathToFileURL } from 'url';
+import { initUpdater, scheduleStartupUpdateCheck } from './updater.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -192,8 +193,10 @@ if (gotLock) {
   app.whenReady().then(async () => {
     try {
       buildApplicationMenu();
+      initUpdater(() => mainWindow);
       const url = await startEmbeddedServer();
       createMainWindow(url);
+      scheduleStartupUpdateCheck();
     } catch (err) {
       console.error('S3 Explorer Startup Error:', err);
       dialog.showErrorBox(

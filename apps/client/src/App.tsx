@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useRef, useMemo, lazy, Suspense } fro
 import { useDropzone } from 'react-dropzone';
 import { Folder, FolderOpen, Database, Download, FolderArchive, Edit3, Trash2, Eye, Info, X } from 'lucide-react';
 import * as api from './api';
-import type { Bucket, S3Object, ToastState, ContextMenuState, SortField, SortDirection } from './types';
+import type { Bucket, S3Object, ToastState, ContextMenuState, SortField, SortDirection, DesktopUpdateState } from './types';
 import { getFileName, getParentPrefix, isPreviewable, triggerDownload } from './utils/fileUtils';
 import { normalizeBucketName, validateBucketName } from './utils/validation';
 import { resolveUploadConflicts, generateUniqueName, hasNameConflict } from './utils/uniqueName';
@@ -29,6 +29,7 @@ const ConnectionManager = lazy(() => import('./components/ConnectionManager').th
 const WelcomeMessage = lazy(() => import('./components/WelcomeMessage').then(m => ({ default: m.WelcomeMessage })));
 const FilePreviewModal = lazy(() => import('./components/FilePreviewModal').then(m => ({ default: m.FilePreviewModal })));
 const FileDetailsModal = lazy(() => import('./components/modals/FileDetailsModal').then(m => ({ default: m.FileDetailsModal })));
+const UpdateModal = lazy(() => import('./components/modals/UpdateModal').then(m => ({ default: m.UpdateModal })));
 import { BatchActionsBar } from './components/BatchActionsBar';
 import { STORAGE_KEYS, PAGINATION } from './constants';
 import type { Connection, FolderCount } from './api';
@@ -78,6 +79,31 @@ export default function App() {
   // Modal state
   const [showNewBucket, setShowNewBucket] = useState(false);
   const [showNewFolder, setShowNewFolder] = useState(false);
+  const [showUpdateModal, setShowUpdateModal] = useState(false);
+  const [updateState, setUpdateState] = useState<DesktopUpdateState | null>(null);
+  const desktopUpdater = window.s3ExplorerDesktop?.updater;
+
+  useEffect(() => {
+    if (!desktopUpdater) return;
+    let mounted = true;
+    desktopUpdater.getState().then((s) => {
+      if (mounted) setUpdateState(s);
+    }).catch(() => {});
+    const unsubscribe = desktopUpdater.onStateChange((next) => {
+      if (mounted) setUpdateState(next);
+    });
+    return () => {
+      mounted = false;
+      unsubscribe();
+    };
+  }, [desktopUpdater]);
+
+  const handleOpenUpdateModal = useCallback(() => {
+    setShowUpdateModal(true);
+    if (desktopUpdater && (!updateState || updateState.status === 'idle' || updateState.status === 'error')) {
+      desktopUpdater.checkForUpdates().catch(() => {});
+    }
+  }, [desktopUpdater, updateState]);
   const [showRename, setShowRename] = useState<S3Object | null>(null);
   const [showDelete, setShowDelete] = useState<S3Object | null>(null);
   const [showDeleteBucket, setShowDeleteBucket] = useState<string | null>(null);
@@ -966,6 +992,8 @@ export default function App() {
         onCloseSidebar={() => setSidebarOpen(false)}
         onNavigateHome={() => { setSelectedBucket(null); setCurrentPath(''); setSidebarOpen(false); setSearchQuery(''); }}
         onOpenConnections={() => setShowConnectionManager(true)}
+        updateState={updateState}
+        onOpenUpdateModal={desktopUpdater ? handleOpenUpdateModal : undefined}
         onLogout={handleLogout}
       />
 
@@ -1252,6 +1280,18 @@ export default function App() {
           onClose={() => setShowConnectionManager(false)}
           onConnectionChange={handleConnectionChange}
         />
+
+        {desktopUpdater && (
+          <UpdateModal
+            isOpen={showUpdateModal}
+            updateState={updateState}
+            onClose={() => setShowUpdateModal(false)}
+            onCheckForUpdates={() => desktopUpdater.checkForUpdates()}
+            onDownloadUpdate={() => desktopUpdater.downloadUpdate()}
+            onInstallUpdate={() => desktopUpdater.installUpdate()}
+            onOpenReleasePage={() => desktopUpdater.openReleasePage()}
+          />
+        )}
 
         <CommandPalette
           isOpen={showCommandPalette}

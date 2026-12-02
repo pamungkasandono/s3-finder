@@ -1,6 +1,6 @@
 {
   "name": "s3-explorer",
-  "version": "3.0.0",
+  "version": "0.1.0",
   "description": "A secure, self-hosted web-based file manager for S3-compatible storage buckets",
   "private": true,
   "scripts": {
@@ -13,7 +13,9 @@
     "build:server": "cd apps/server && npm run build",
     "build:desktop:mac": "cd apps/desktop && npm run build:mac",
     "build:desktop:win": "cd apps/desktop && npm run build:win",
+    "build:desktop:linux": "cd apps/desktop && npm run build:linux",
     "build:desktop:all": "cd apps/desktop && npm run build:all",
+    "release": "node scripts/release.mjs",
     "start": "cd apps/server && npm start",
     "install:all": "npm install && cd apps/client && npm install && cd ../server && npm install && cd ../desktop && npm install"
   },

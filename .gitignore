@@ -40,7 +40,9 @@ encryption.key
 
 # Desktop build artifacts
 release/
-apps/desktop/build/icon.iconset/
+!apps/desktop/build/
+apps/desktop/build/*
+!apps/desktop/build/icon.png
 
 #Markdown Local
 SECURITY_ROADMAP.md
