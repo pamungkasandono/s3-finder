@@ -84,7 +84,7 @@ export default function App() {
   const [showNewFolder, setShowNewFolder] = useState(false);
   const [showUpdateModal, setShowUpdateModal] = useState(false);
   const [updateState, setUpdateState] = useState<DesktopUpdateState | null>(null);
-  const desktopUpdater = window.s3ExplorerDesktop?.updater;
+  const desktopUpdater = window.s3FinderDesktop?.updater;
 
   useEffect(() => {
     if (!desktopUpdater) return;

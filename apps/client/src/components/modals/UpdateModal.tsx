@@ -201,7 +201,7 @@ export function UpdateModal({
 
         {status === 'up-to-date' && changelog.length === 0 && (
           <div className="text-center py-6 text-xs text-foreground-muted">
-            You are running the latest version of S3 Explorer.
+            You are running the latest version of S3 Finder.
           </div>
         )}
       </div>

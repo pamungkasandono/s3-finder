@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-02
+
 ### Added
 - **Collapsible Object Inspector Panel (`InspectorPanel`)**: Single-clicking any file or folder opens a right-side inspector with S3 URI/Key copy, metadata, Content-Type, custom headers, and 1-click actions (Preview/Open, Download, Rename, Delete).
 - **Quick Connection Switcher & Breadcrumb S3 Path Copy**: Replaced the single-action sidebar connection button with an upward-opening connection switcher dropdown (including a "Manage connections…" link) and added a copy `s3://` path button next to full-width header breadcrumbs.
@@ -17,11 +19,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Loading & Partial-Data Clarity**: Added an indeterminate top activity bar during loads/searches/pagination, table-aligned skeleton rows, dimmed refresh overlay (`Loading…`), animated S3 search state with Cancel button, and clear `Partial · N+ loaded` indicators so incomplete lists are never mistaken for complete results.
 
 ### Changed
+- **Rebrand to S3 Finder**: Renamed UI labels, Electron desktop metadata (`productName: "S3 Finder"`, `appId: "com.s3finder.desktop"`), installer artifact patterns (`S3-Finder-*`), preload bridge (`s3FinderDesktop`), localStorage keys, SQLite database (`s3finder.db`), Docker container names, and icon source (`icon/s3Finder.png`) to **S3 Finder** (fresh local database without legacy migration).
 - **Monozukuri Visual & Ergonomic Refinement**: Aligned sidebar and header heights (`48px`), switched to a neutral slate/indigo developer palette, restored thin scrollbars, unified vector icons and `rounded-md` controls, right-aligned numeric table columns, and removed hover spin/glow gimmicks.
 - **Click-to-Inspect & Double-Click-to-Preview**: Unified item actions into single-click `InspectorPanel` and double-click open/preview, removing redundant row `...` overflow menus, modal `FileDetailsModal`, and browser right-click context menus.
 - **Minimal Bottom Count Bar**: Removed duplicated connection/region text and noisy shortcut hints from the bottom bar, keeping only folder item count and `Partial` status.
 
 ### Fixed
+- **Auto-Updater Repository Reference**: Updated `electron-builder` publish config and in-app updater (`apps/desktop/src/updater.ts`) to point to `pamungkasandono/s3-finder`.
 - **Update Modal Layout**: Fixed awkward version badge wrapping in `UpdateModal` so current/available versions and action buttons align cleanly.
 - **Context Menu Viewport Clamping**: Measured actual menu dimensions before positioning and added `Escape` key dismissal.
 - **Upload Progress Label**: Displayed the active file name or file count during uploads.

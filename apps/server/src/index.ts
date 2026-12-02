@@ -195,7 +195,7 @@ export async function startServer(options?: {
   }
 
   const displayHost = host || 'localhost';
-  console.log(`S3 Explorer running on http://${displayHost}:${actualPort}`);
+  console.log(`S3 Finder running on http://${displayHost}:${actualPort}`);
   console.log(`Environment: ${process.env.NODE_ENV || 'development'}`);
 
   return {

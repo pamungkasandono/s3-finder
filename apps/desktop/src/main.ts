@@ -19,7 +19,7 @@ let serverHandle: ServerHandle | null = null;
 let localOrigin = '';
 let isQuitting = false;
 
-app.setName('S3 Explorer');
+app.setName('S3 Finder');
 
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
@@ -115,7 +115,7 @@ const LOADING_HTML = `<!doctype html>
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>S3 Explorer</title>
+  <title>S3 Finder</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     html, body {
@@ -161,7 +161,7 @@ const LOADING_HTML = `<!doctype html>
 <body>
   <div class="wrap">
     <div class="spinner" aria-hidden="true"></div>
-    <div class="title">S3 Explorer</div>
+    <div class="title">S3 Finder</div>
     <div class="sub">Starting local server...</div>
   </div>
 </body>
@@ -177,7 +177,7 @@ function createMainWindow(url?: string): BrowserWindow {
     minHeight: 640,
     backgroundColor: '#13111c',
     show: false,
-    title: 'S3 Explorer',
+    title: 'S3 Finder',
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
@@ -220,6 +220,7 @@ function createMainWindow(url?: string): BrowserWindow {
 
 async function startEmbeddedServer(): Promise<string> {
   const dataDir = path.join(app.getPath('userData'), 'data');
+
   const publicDir = app.isPackaged
     ? path.join(process.resourcesPath, 'public')
     : path.resolve(__dirname, 'public');
@@ -264,12 +265,12 @@ if (gotLock) {
       }
       scheduleStartupUpdateCheck();
     } catch (err) {
-      console.error('S3 Explorer Startup Error:', err);
+      console.error('S3 Finder Startup Error:', err);
       if (!win.isDestroyed()) {
         win.destroy();
       }
       dialog.showErrorBox(
-        'S3 Explorer Startup Error',
+        'S3 Finder Startup Error',
         err instanceof Error ? err.stack || err.message : String(err)
       );
       app.quit();

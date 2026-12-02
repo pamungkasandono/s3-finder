@@ -34,8 +34,8 @@ export const PAGINATION = {
 
 // Storage Keys
 export const STORAGE_KEYS = {
-  THEME: 's3-explorer-theme',
-  WELCOME_DISMISSED: 's3-explorer-welcome-dismissed',
-  SIDEBAR_COLLAPSED: 's3-explorer-sidebar-collapsed',
+  THEME: 's3-finder-theme',
+  WELCOME_DISMISSED: 's3-finder-welcome-dismissed',
+  SIDEBAR_COLLAPSED: 's3-finder-sidebar-collapsed',
 } as const;
 

@@ -15,7 +15,7 @@ const { autoUpdater } = updaterPkg;
 const GITHUB_REPO = 'pamungkasandono/s3-finder';
 const GITHUB_API_LATEST = `https://api.github.com/repos/${GITHUB_REPO}/releases/latest`;
 const GITHUB_WEB_LATEST = `https://github.com/${GITHUB_REPO}/releases/latest`;
-const USER_AGENT = 's3-explorer-desktop-updater';
+const USER_AGENT = 's3-finder-desktop-updater';
 
 interface GitHubReleasePayload {
   tag_name?: string;

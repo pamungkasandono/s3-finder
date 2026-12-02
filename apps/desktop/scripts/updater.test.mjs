@@ -44,14 +44,14 @@ test('extractChangelogRange returns all skipped versions newest-first', () => {
 test('pickMacDownloadUrl prefers arm64 dmg, falls back to dmg then mac zip', () => {
   assert.equal(
     pickMacDownloadUrl([
-      { name: 'S3-Explorer-0.2.0.zip', browser_download_url: 'https://example.com/app.zip' },
-      { name: 'S3-Explorer-0.2.0-arm64.dmg', browser_download_url: 'https://example.com/arm64.dmg' },
+      { name: 'S3-Finder-0.2.0.zip', browser_download_url: 'https://example.com/app.zip' },
+      { name: 'S3-Finder-0.2.0-arm64.dmg', browser_download_url: 'https://example.com/arm64.dmg' },
     ]),
     'https://example.com/arm64.dmg',
   );
   assert.equal(
     pickMacDownloadUrl([
-      { name: 'S3-Explorer-0.2.0-mac.zip', browser_download_url: 'https://example.com/mac.zip' },
+      { name: 'S3-Finder-0.2.0-mac.zip', browser_download_url: 'https://example.com/mac.zip' },
     ]),
     'https://example.com/mac.zip',
   );

@@ -1,7 +1,7 @@
 {
-  "name": "s3-explorer-desktop",
-  "version": "0.1.2",
-  "description": "Local-only desktop application for S3 Explorer",
+  "name": "s3-finder-desktop",
+  "version": "0.2.0",
+  "description": "Local-only desktop application for S3 Finder",
   "private": true,
   "type": "module",
   "main": "app/dist/main.js",
@@ -22,8 +22,8 @@
     "typescript": "^5.3.3"
   },
   "build": {
-    "appId": "com.s3explorer.desktop",
-    "productName": "S3 Explorer",
+    "appId": "com.s3finder.desktop",
+    "productName": "S3 Finder",
     "asar": true,
     "npmRebuild": false,
     "publish": [
@@ -63,7 +63,7 @@
       "category": "public.app-category.developer-tools",
       "icon": "build/icon.icns",
       "identity": null,
-      "artifactName": "S3-Explorer-${version}-${arch}.${ext}",
+      "artifactName": "S3-Finder-${version}-${arch}.${ext}",
       "target": [
         {
           "target": "dmg",
@@ -82,7 +82,7 @@
     "linux": {
       "icon": "build/icon.png",
       "category": "Utility",
-      "artifactName": "S3-Explorer-${version}-${arch}.${ext}",
+      "artifactName": "S3-Finder-${version}-${arch}.${ext}",
       "target": [
         {
           "target": "AppImage",
@@ -95,7 +95,7 @@
     "win": {
       "icon": "build/icon.png",
       "signAndEditExecutable": false,
-      "artifactName": "S3-Explorer-Setup-${version}.${ext}",
+      "artifactName": "S3-Finder-Setup-${version}.${ext}",
       "target": [
         {
           "target": "nsis",

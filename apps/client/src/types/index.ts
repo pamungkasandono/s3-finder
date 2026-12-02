@@ -79,7 +79,7 @@ export interface DesktopUpdaterAPI {
 
 declare global {
   interface Window {
-    s3ExplorerDesktop?: {
+    s3FinderDesktop?: {
       isDesktop: boolean;
       platform: string;
       updater?: DesktopUpdaterAPI;

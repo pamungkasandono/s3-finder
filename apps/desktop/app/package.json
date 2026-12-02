@@ -1,7 +1,7 @@
 {
-  "name": "s3-explorer-desktop-app",
-  "version": "0.1.2",
-  "description": "S3 Explorer Desktop Runtime",
+  "name": "s3-finder-desktop-app",
+  "version": "0.2.0",
+  "description": "S3 Finder Desktop Runtime",
   "private": true,
   "type": "module",
   "main": "dist/main.js",

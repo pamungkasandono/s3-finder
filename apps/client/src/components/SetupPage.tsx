@@ -65,9 +65,9 @@ export function SetupPage({ onSetupComplete }: SetupPageProps) {
                 {/* Header */}
                 <div className="text-center">
                     <div className="mx-auto w-16 h-16 flex items-center justify-center mb-6">
-                        <img src="/logo.svg" alt="S3 Explorer" className="w-16 h-16 logo-themed" />
+                        <img src="/logo.svg" alt="S3 Finder" className="w-16 h-16 logo-themed" />
                     </div>
-                    <h1 className="text-2xl font-bold tracking-tight mb-2">Welcome to S3 Explorer</h1>
+                    <h1 className="text-2xl font-bold tracking-tight mb-2">Welcome to S3 Finder</h1>
                     <p className="text-foreground-secondary">
                         Configure your instance security settings.
                     </p>
