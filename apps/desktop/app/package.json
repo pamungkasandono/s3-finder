@@ -1,6 +1,6 @@
 {
   "name": "s3-finder-desktop-app",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "description": "S3 Finder Desktop Runtime",
   "private": true,
   "type": "module",
