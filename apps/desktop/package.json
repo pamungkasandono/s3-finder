@@ -1,6 +1,6 @@
 {
   "name": "s3-explorer-desktop",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Local-only desktop application for S3 Explorer",
   "private": true,
   "type": "module",
