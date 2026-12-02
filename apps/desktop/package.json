@@ -1,6 +1,6 @@
 {
   "name": "s3-explorer-desktop",
-  "version": "3.0.0",
+  "version": "3.0.1",
   "description": "Local-only desktop application for S3 Explorer",
   "private": true,
   "type": "module",
@@ -77,9 +77,12 @@
     },
     "nsis": {
       "oneClick": false,
+      "perMachine": false,
+      "allowElevation": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
-      "createStartMenuShortcut": true
+      "createStartMenuShortcut": true,
+      "include": "scripts/installer.nsh"
     }
   }
 }
