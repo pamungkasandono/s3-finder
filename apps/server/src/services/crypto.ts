@@ -183,6 +183,11 @@ export function lockVault(): void {
   clearActiveDek();
 }
 
+export function resetVaultStorage(): void {
+  lockVault();
+  secureDeleteFile(KEY_PATH);
+}
+
 export interface EncryptedData {
   encrypted: string;
   iv: string;

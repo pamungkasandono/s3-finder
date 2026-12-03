@@ -8,6 +8,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.2.4] - 2026-12-03
+
+### Added
+- **Desktop Forgot Password Vault Reset**: Added a desktop-only `POST /api/auth/reset-vault` endpoint and `RESET` confirmation flow inside the `LoginPage` Forgot Password card that permanently wipes all local SQLite data (`connections`, `sessions`, `preferences`, `rate_limits`), compacts/truncates the DB, clears any legacy `encryption.key`, and returns the UI directly to initial password setup (`SetupPage`).
+
 ## [0.2.3] - 2026-12-03
 
 ### Security

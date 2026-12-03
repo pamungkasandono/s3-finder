@@ -188,6 +188,15 @@ export async function getAuthStatus(): Promise<{ authenticated: boolean; loginTi
   }
 }
 
+export async function resetVault(): Promise<void> {
+  const res = await fetchWithTimeout(`${API_BASE}/auth/reset-vault`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ confirm: 'RESET' }),
+  });
+  await handleResponse(res);
+}
+
 export async function getSetupStatus(): Promise<{ configured: boolean; autoSessionSecret?: boolean }> {
   const res = await fetchWithTimeout(`${API_BASE}/setup/status`);
   return handleResponse(res);

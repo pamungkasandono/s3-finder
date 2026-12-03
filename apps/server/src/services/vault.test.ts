@@ -127,12 +127,14 @@ describe('desktop vault migration & lifecycle (isolated subprocess)', () => {
         import assert from 'node:assert/strict';
         import fs from 'node:fs';
         import path from 'node:path';
-        import { connections, preferences, closeDb } from './src/services/db.ts';
+        import db, { connections, preferences, rateLimits, closeDb, resetAllData } from './src/services/db.ts';
         import {
           isVaultMode,
           isVaultUnlocked,
+          initializeVault,
           unlockVault,
           lockVault,
+          resetVaultStorage,
           unpackAndDecrypt,
           decryptField,
           decryptOptionalField,
@@ -199,6 +201,23 @@ describe('desktop vault migration & lifecycle (isolated subprocess)', () => {
         ]);
         assert.equal(isVaultUnlocked(), true);
         assert.equal(decryptField(rowAfter.endpoint), 'https://s3.internal.example');
+
+        // Seed rate limit & session rows then test full vault reset -> setup flow
+        rateLimits.upsert('127.0.0.1', 3, Date.now(), null, 3, Date.now(), null);
+        db.prepare('INSERT INTO sessions (sid, sess, expired) VALUES (?, ?, ?)').run('sid-1', '{}', Date.now() + 60000);
+        resetVaultStorage();
+        resetAllData();
+
+        assert.equal(isVaultUnlocked(), false);
+        assert.equal(connections.count(), 0);
+        assert.equal(preferences.get(VAULT_KEY_PREF), null);
+        assert.equal(rateLimits.get('127.0.0.1'), undefined);
+        assert.equal((db.prepare('SELECT COUNT(*) as c FROM sessions').get()).c, 0);
+
+        await initializeVault('BrandNewPass!2026');
+        await unlockVault('BrandNewPass!2026');
+        assert.equal(isVaultUnlocked(), true);
+        assert.ok(preferences.get(VAULT_KEY_PREF));
 
         closeDb();
       `;

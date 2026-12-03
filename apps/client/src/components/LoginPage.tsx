@@ -5,16 +5,37 @@ import * as api from '../api';
 interface LoginPageProps {
   onLogin: () => void;
   lockedReason?: 'sleep' | null;
+  onVaultReset?: () => void;
 }
 
-export function LoginPage({ onLogin, lockedReason = null }: LoginPageProps) {
+export function LoginPage({ onLogin, lockedReason = null, onVaultReset }: LoginPageProps) {
   const [password, setPassword] = useState('');
   const [rememberMe, setRememberMe] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [showForgot, setShowForgot] = useState(false);
+  const [resetConfirm, setResetConfirm] = useState('');
+  const [resetting, setResetting] = useState(false);
+  const [resetError, setResetError] = useState<string | null>(null);
   const isDesktop = Boolean(window.s3FinderDesktop?.isDesktop);
+
+  const canConfirmReset = resetConfirm.trim().toUpperCase() === 'RESET';
+
+  const handleResetVault = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!canConfirmReset || resetting) return;
+    setResetError(null);
+    setResetting(true);
+    try {
+      await api.resetVault();
+      onVaultReset?.();
+    } catch (err: any) {
+      setResetError(err.message || 'Failed to reset vault');
+    } finally {
+      setResetting(false);
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -62,17 +83,66 @@ export function LoginPage({ onLogin, lockedReason = null }: LoginPageProps) {
           {showForgot ? (
             <div className="space-y-4">
               {isDesktop ? (
-                <p className="text-sm text-foreground-secondary leading-relaxed">
-                  Your local vault encrypts saved S3 credentials using this master password, so it cannot be recovered without it. To reset the app, close S3 Finder and delete the local <code className="text-xs bg-background-tertiary px-1.5 py-0.5 rounded font-mono">S3 Finder/data</code> folder, then reopen to set a new password and re-add your connections.
-                </p>
+                <form onSubmit={handleResetVault} className="space-y-3">
+                  <div className="p-3 rounded-md bg-accent-red/10 border border-accent-red/25 text-xs text-foreground-secondary space-y-1.5 leading-relaxed">
+                    <p className="font-medium text-accent-red flex items-center gap-1.5">
+                      <AlertCircle className="w-4 h-4 flex-shrink-0" aria-hidden="true" />
+                      Reset Local Vault &amp; Delete All Data
+                    </p>
+                    <p>
+                      Saved S3 credentials are encrypted with your master password and cannot be recovered. Resetting will permanently delete your password, all saved S3 connections, and all local database data, then return you to initial password setup.
+                    </p>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label htmlFor="reset-confirm" className="text-xs text-foreground-secondary block">
+                      Type <code className="bg-background-tertiary px-1.5 py-0.5 rounded font-mono text-foreground">RESET</code> to confirm
+                    </label>
+                    <input
+                      id="reset-confirm"
+                      type="text"
+                      value={resetConfirm}
+                      onChange={(e) => setResetConfirm(e.target.value)}
+                      className="input h-10 text-sm font-mono"
+                      placeholder="Type RESET to confirm"
+                      autoComplete="off"
+                      disabled={resetting}
+                    />
+                  </div>
+
+                  {resetError && (
+                    <div className="p-3 rounded-md bg-accent-red/10 border border-accent-red/20 text-accent-red text-sm flex items-center gap-2" role="alert">
+                      <AlertCircle className="w-4 h-4 flex-shrink-0" aria-hidden="true" />
+                      {resetError}
+                    </div>
+                  )}
+
+                  <button
+                    type="submit"
+                    disabled={!canConfirmReset || resetting}
+                    className="w-full py-2.5 px-4 rounded-md bg-accent-red text-white hover:brightness-110 disabled:opacity-50 disabled:cursor-not-allowed transition-all text-sm font-medium"
+                  >
+                    {resetting ? 'Deleting local data...' : 'Delete All Data & Reset'}
+                  </button>
+                </form>
               ) : (
                 <p className="text-sm text-foreground-secondary leading-relaxed">
                   Your password was set via the <code className="text-xs bg-background-tertiary px-1.5 py-0.5 rounded font-mono">APP_PASSWORD</code> environment variable or the setup wizard. To reset it, set <code className="text-xs bg-background-tertiary px-1.5 py-0.5 rounded font-mono">APP_PASSWORD</code> and restart the server.
                 </p>
               )}
               <button
-                onClick={() => setShowForgot(false)}
-                className="w-full py-3 px-4 rounded-md bg-accent-purple text-white hover:brightness-110 transition-all text-sm font-medium"
+                type="button"
+                onClick={() => {
+                  setShowForgot(false);
+                  setResetConfirm('');
+                  setResetError(null);
+                }}
+                disabled={resetting}
+                className={
+                  isDesktop
+                    ? 'w-full py-2.5 px-4 rounded-md border border-border bg-background-tertiary/60 text-foreground-secondary hover:text-foreground hover:border-border-hover disabled:opacity-50 transition-all text-sm font-medium'
+                    : 'w-full py-3 px-4 rounded-md bg-accent-purple text-white hover:brightness-110 transition-all text-sm font-medium'
+                }
               >
                 Back to login
               </button>

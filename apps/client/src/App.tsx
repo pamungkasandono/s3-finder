@@ -244,6 +244,14 @@ export default function App() {
     }
   }
 
+  function handleVaultReset() {
+    setLockReason(null);
+    clearSensitiveState();
+    setConfigured(false);
+    showToastMsg('All local data deleted. Please set a new password.');
+    checkAuth();
+  }
+
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
     localStorage.setItem(STORAGE_KEYS.THEME, theme);
@@ -1210,7 +1218,7 @@ export default function App() {
 
   // Not authenticated - show login
   if (!authenticated) {
-    return <Suspense fallback={null}><LoginPage onLogin={handleLogin} lockedReason={lockReason} /></Suspense>;
+    return <Suspense fallback={null}><LoginPage onLogin={handleLogin} lockedReason={lockReason} onVaultReset={handleVaultReset} /></Suspense>;
   }
 
   // Authenticated - show app

@@ -1,11 +1,12 @@
 import { Request, Response, NextFunction } from 'express';
 import crypto from 'crypto';
-import { rateLimits, preferences, clearAllSessions } from '../services/db.js';
+import { rateLimits, preferences, clearAllSessions, resetAllData } from '../services/db.js';
 import {
   initializeVault,
   isVaultMode,
   isVaultUnlocked,
   lockVault,
+  resetVaultStorage,
   unlockVault,
 } from '../services/crypto.js';
 
@@ -325,6 +326,43 @@ export function getAuthStatus(req: Request, res: Response): void {
     configured: !setupMode,
     vaultMode: isVaultMode(),
   });
+}
+
+export function resetVault(req: Request, res: Response): void {
+  if (
+    process.env.DESKTOP_MODE !== 'true' ||
+    process.env.DISABLE_SETUP_WIZARD === 'true' ||
+    Boolean(process.env.APP_PASSWORD)
+  ) {
+    res.status(403).json({ error: 'Vault reset is only available in local desktop mode.' });
+    return;
+  }
+
+  if (req.body?.confirm !== 'RESET') {
+    res.status(400).json({ error: 'Type RESET to confirm deleting all local data.' });
+    return;
+  }
+
+  try {
+    resetVaultStorage();
+    resetAllData();
+    passwordHash = '';
+    setupMode = true;
+
+    const finish = () => {
+      res.clearCookie('sid');
+      res.json({ success: true });
+    };
+
+    if (req.session) {
+      req.session.destroy(() => finish());
+    } else {
+      finish();
+    }
+  } catch (err) {
+    console.error('Vault reset error:', err);
+    res.status(500).json({ error: 'Failed to reset vault data' });
+  }
 }
 
 // Extend express-session types

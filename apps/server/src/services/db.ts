@@ -270,6 +270,27 @@ export function clearAllSessions(): void {
   }
 }
 
+export function resetAllData(): void {
+  db.exec('BEGIN');
+  try {
+    db.exec('DELETE FROM connections');
+    db.exec('DELETE FROM sessions');
+    db.exec('DELETE FROM preferences');
+    db.exec('DELETE FROM rate_limits');
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+
+  try {
+    db.exec('VACUUM');
+    db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+  } catch {
+    // Best-effort compaction/truncation; data is already deleted.
+  }
+}
+
 export function closeDb(): void {
   clearInterval(cleanupTimer);
   try {
