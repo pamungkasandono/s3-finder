@@ -169,7 +169,36 @@ const LOADING_HTML = `<!doctype html>
 
 const LOADING_URL = `data:text/html;charset=utf-8,${encodeURIComponent(LOADING_HTML)}`;
 
-function createMainWindow(url?: string): BrowserWindow {
+function isAbortedLoadError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') {
+    return false;
+  }
+  const maybe = err as { errno?: unknown; code?: unknown };
+  return maybe.errno === -3 || maybe.code === 'ERR_ABORTED';
+}
+
+async function loadAppUrl(win: BrowserWindow, url: string): Promise<void> {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (win.isDestroyed() || isQuitting) {
+      return;
+    }
+    try {
+      await win.loadURL(url);
+      return;
+    } catch (err) {
+      if (win.isDestroyed() || isQuitting) {
+        return;
+      }
+      if (attempt === 0 && isAbortedLoadError(err)) {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        continue;
+      }
+      throw err;
+    }
+  }
+}
+
+function createMainWindow(url?: string): { win: BrowserWindow; initialLoad: Promise<void> } {
   const win = new BrowserWindow({
     width: 1280,
     height: 840,
@@ -213,9 +242,15 @@ function createMainWindow(url?: string): BrowserWindow {
     }
   });
 
-  win.loadURL(url || LOADING_URL);
+  const initialUrl = url || LOADING_URL;
+  const initialLoad = win.loadURL(initialUrl).catch((err) => {
+    if (initialUrl === LOADING_URL || win.isDestroyed() || isQuitting || isAbortedLoadError(err)) {
+      return;
+    }
+    console.error('Failed to load window URL:', err);
+  });
   mainWindow = win;
-  return win;
+  return { win, initialLoad };
 }
 
 async function startEmbeddedServer(): Promise<string> {
@@ -257,14 +292,24 @@ if (gotLock) {
   app.whenReady().then(async () => {
     buildApplicationMenu();
     initUpdater(() => mainWindow);
-    const win = createMainWindow();
+    const { win, initialLoad } = createMainWindow();
     try {
       const url = await startEmbeddedServer();
-      if (!win.isDestroyed()) {
-        await win.loadURL(url);
+      if (win.isDestroyed() || isQuitting) {
+        return;
+      }
+      // Allow the inline splash data URL to settle so loading the local server
+      // URL doesn't abort it mid-flight and trigger ERR_ABORTED (-3).
+      await Promise.race([initialLoad, new Promise<void>((resolve) => setTimeout(resolve, 1500))]);
+      await loadAppUrl(win, url);
+      if (!win.isDestroyed() && !win.isVisible()) {
+        win.show();
       }
       scheduleStartupUpdateCheck();
     } catch (err) {
+      if (isQuitting) {
+        return;
+      }
       console.error('S3 Finder Startup Error:', err);
       if (!win.isDestroyed()) {
         win.destroy();

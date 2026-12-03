@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+- **Desktop Startup `ERR_ABORTED (-3)` Race Condition**: Waited for the initial inline splash screen (`data:text/html`) to settle before navigating to the embedded local server URL in `apps/desktop/src/main.ts`, handled splash load rejections safely, and added an automatic retry guard for transient `ERR_ABORTED` (`-3`) navigation aborts.
+
 ## [0.2.2] - 2026-12-02
 
 ### Fixed
