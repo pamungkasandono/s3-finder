@@ -7,6 +7,7 @@ contextBridge.exposeInMainWorld('s3FinderDesktop', {
     getState: () => ipcRenderer.invoke('updater:get-state'),
     checkForUpdates: () => ipcRenderer.invoke('updater:check'),
     downloadUpdate: () => ipcRenderer.invoke('updater:download'),
+    cancelDownload: () => ipcRenderer.invoke('updater:cancel'),
     installUpdate: () => ipcRenderer.invoke('updater:install'),
     openReleasePage: () => ipcRenderer.invoke('updater:open-release'),
     onStateChange: (callback) => {

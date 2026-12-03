@@ -9,5 +9,6 @@
     "rootDir": "./src",
     "outDir": "./app/dist"
   },
-  "include": ["src/**/*.ts"]
+  "include": ["src/**/*.ts"],
+  "exclude": ["node_modules", "app", "src/**/*.test.ts"]
 }

@@ -109,7 +109,11 @@ export default function App() {
 
   const handleOpenUpdateModal = useCallback(() => {
     setShowUpdateModal(true);
-    if (desktopUpdater && (!updateState || updateState.status === 'idle' || updateState.status === 'error')) {
+    const shouldCheck =
+      !updateState ||
+      updateState.status === 'idle' ||
+      (updateState.status === 'error' && !updateState.canResume);
+    if (desktopUpdater && shouldCheck) {
       desktopUpdater.checkForUpdates().catch(() => {});
     }
   }, [desktopUpdater, updateState]);
@@ -1578,6 +1582,7 @@ export default function App() {
             onClose={() => setShowUpdateModal(false)}
             onCheckForUpdates={() => desktopUpdater.checkForUpdates()}
             onDownloadUpdate={() => desktopUpdater.downloadUpdate()}
+            onCancelDownload={() => desktopUpdater.cancelDownload?.()}
             onInstallUpdate={() => desktopUpdater.installUpdate()}
             onOpenReleasePage={() => desktopUpdater.openReleasePage()}
           />

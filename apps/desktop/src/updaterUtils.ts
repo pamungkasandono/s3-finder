@@ -28,6 +28,8 @@ export interface UpdateState {
   downloadUrl?: string;
   changelog: ChangelogEntry[];
   canAutoInstall: boolean;
+  canResume?: boolean;
+  statusDetail?: string;
   progress?: UpdateProgress;
   error?: string;
   checkedAt?: string;
@@ -131,4 +133,158 @@ export function pickMacDownloadUrl(assets: ReleaseAsset[]): string | undefined {
   if (dmgs[0]) return dmgs[0].browser_download_url;
   const zip = assets.find((a) => a.name.toLowerCase().endsWith('.zip') && a.name.toLowerCase().includes('mac'));
   return zip?.browser_download_url;
+}
+
+export function pickMacZipAsset(assets: ReleaseAsset[], arch: string = process.arch): ReleaseAsset | undefined {
+  const zips = assets.filter((a) => {
+    const lower = a.name.toLowerCase();
+    return lower.endsWith('.zip') && !lower.endsWith('.blockmap');
+  });
+  if (zips.length === 0) return undefined;
+
+  const archToken = arch.toLowerCase();
+  const exactArch = zips.find((a) => a.name.toLowerCase().includes(archToken));
+  if (exactArch) return exactArch;
+
+  const macZip = zips.find((a) => a.name.toLowerCase().includes('mac') || a.name.toLowerCase().includes('darwin'));
+  return macZip ?? zips[0];
+}
+
+export function pickMacManifestAsset(assets: ReleaseAsset[]): ReleaseAsset | undefined {
+  return assets.find((a) => a.name.toLowerCase() === 'latest-mac.yml');
+}
+
+function unquoteYamlScalar(raw: string): string {
+  const trimmed = raw.trim();
+  if (
+    (trimmed.startsWith("'") && trimmed.endsWith("'") && trimmed.length >= 2) ||
+    (trimmed.startsWith('"') && trimmed.endsWith('"') && trimmed.length >= 2)
+  ) {
+    return trimmed.slice(1, -1);
+  }
+  return trimmed;
+}
+
+export interface MacManifestEntry {
+  url: string;
+  sha512: string;
+  size?: number;
+}
+
+export function parseMacManifest(yamlText: string, targetFileName?: string): MacManifestEntry | null {
+  const lines = yamlText.split(/\r?\n/);
+  const entries: Array<Partial<MacManifestEntry>> = [];
+  let inFiles = false;
+  let current: Partial<MacManifestEntry> | null = null;
+  let topPath = '';
+  let topSha512 = '';
+
+  const flushCurrent = () => {
+    if (current && (current.url || current.sha512 || current.size !== undefined)) {
+      entries.push(current);
+    }
+    current = null;
+  };
+
+  for (const rawLine of lines) {
+    if (!rawLine.trim() || rawLine.trim().startsWith('#')) continue;
+    const indent = rawLine.length - rawLine.trimStart().length;
+    const trimmed = rawLine.trim();
+
+    if (indent === 0) {
+      flushCurrent();
+      inFiles = trimmed === 'files:';
+      if (!inFiles) {
+        const kv = trimmed.match(/^([a-zA-Z0-9_]+):\s*(.*)$/);
+        if (kv) {
+          const [, key, val] = kv;
+          if (key === 'path') topPath = unquoteYamlScalar(val);
+          if (key === 'sha512') topSha512 = unquoteYamlScalar(val);
+        }
+      }
+      continue;
+    }
+
+    if (inFiles) {
+      if (trimmed.startsWith('- ')) {
+        flushCurrent();
+        current = {};
+        const rest = trimmed.slice(2).trim();
+        const kv = rest.match(/^([a-zA-Z0-9_]+):\s*(.*)$/);
+        if (kv) {
+          const [, key, val] = kv;
+          if (key === 'url') current.url = unquoteYamlScalar(val);
+          else if (key === 'sha512') current.sha512 = unquoteYamlScalar(val);
+          else if (key === 'size') {
+            const num = Number(unquoteYamlScalar(val));
+            if (Number.isFinite(num) && num > 0) current.size = num;
+          }
+        }
+      } else if (current) {
+        const kv = trimmed.match(/^([a-zA-Z0-9_]+):\s*(.*)$/);
+        if (kv) {
+          const [, key, val] = kv;
+          if (key === 'url') current.url = unquoteYamlScalar(val);
+          else if (key === 'sha512') current.sha512 = unquoteYamlScalar(val);
+          else if (key === 'size') {
+            const num = Number(unquoteYamlScalar(val));
+            if (Number.isFinite(num) && num > 0) current.size = num;
+          }
+        }
+      }
+    }
+  }
+  flushCurrent();
+
+  const complete = entries.filter(
+    (e): e is MacManifestEntry => typeof e.url === 'string' && e.url.length > 0 && typeof e.sha512 === 'string' && e.sha512.length > 0
+  );
+
+  if (targetFileName) {
+    const lowerTarget = targetFileName.toLowerCase();
+    const matched = complete.find((e) => e.url.toLowerCase() === lowerTarget || e.url.toLowerCase().endsWith(`/${lowerTarget}`));
+    if (matched) return matched;
+    if (topPath.toLowerCase() === lowerTarget && topSha512) {
+      return { url: topPath, sha512: topSha512 };
+    }
+    return null;
+  }
+
+  const zipEntry = complete.find((e) => e.url.toLowerCase().endsWith('.zip'));
+  if (zipEntry) return zipEntry;
+  if (topPath.toLowerCase().endsWith('.zip') && topSha512) {
+    return { url: topPath, sha512: topSha512 };
+  }
+  return complete[0] ?? null;
+}
+
+export function resolveMacAppBundlePath(execPath: string): string | null {
+  if (!execPath) return null;
+  const normalized = execPath.replace(/\\/g, '/');
+  if (normalized.startsWith('/Volumes/') || normalized.includes('/AppTranslocation/')) {
+    return null;
+  }
+  const marker = '.app/Contents/';
+  const idx = normalized.indexOf(marker);
+  if (idx === -1) return null;
+  return normalized.slice(0, idx + 4);
+}
+
+export function parseContentRangeStart(headerValue: string | null): { start: number; total?: number } | null {
+  if (!headerValue) return null;
+  const match = headerValue.trim().match(/^bytes\s+(\d+)-(\d+)\/(\d+|\*)$/i);
+  if (!match) return null;
+  const start = Number(match[1]);
+  const end = Number(match[2]);
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || end < start) {
+    return null;
+  }
+  if (match[3] === '*') {
+    return { start };
+  }
+  const total = Number(match[3]);
+  if (!Number.isSafeInteger(total) || total <= end) {
+    return null;
+  }
+  return { start, total };
 }

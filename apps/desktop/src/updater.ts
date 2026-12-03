@@ -1,16 +1,29 @@
 import { app, ipcMain, shell, type BrowserWindow } from 'electron';
 import updaterPkg from 'electron-updater';
+import { execFile, spawn } from 'child_process';
+import fs from 'fs';
+import path from 'path';
+import { promisify } from 'util';
 import {
   compareSemver,
   extractChangelogRange,
+  parseMacManifest,
   parseSemver,
   pickMacDownloadUrl,
+  pickMacManifestAsset,
+  pickMacZipAsset,
+  resolveMacAppBundlePath,
   type ChangelogEntry,
   type ReleaseAsset,
   type UpdateState,
 } from './updaterUtils.js';
+import {
+  DownloadCancelledError,
+  downloadFileWithResume,
+} from './resilientDownload.js';
 
-const { autoUpdater } = updaterPkg;
+const execFileAsync = promisify(execFile);
+const { autoUpdater, CancellationToken } = updaterPkg;
 
 const GITHUB_REPO = 'pamungkasandono/s3-finder';
 const GITHUB_API_LATEST = `https://api.github.com/repos/${GITHUB_REPO}/releases/latest`;
@@ -24,11 +37,70 @@ interface GitHubReleasePayload {
   assets?: ReleaseAsset[];
 }
 
+interface CachedMacRelease {
+  version: string;
+  tagName: string;
+  zipName: string;
+  zipUrl: string;
+  manifestUrl: string;
+}
+
+interface StagedMacUpdate {
+  version: string;
+  targetAppPath: string;
+  extractedAppPath: string;
+  extractDir: string;
+}
+
 let getWindowFn: () => BrowserWindow | null = () => null;
 let initialized = false;
 let checkPromise: Promise<UpdateState> | null = null;
+let downloadPromise: Promise<UpdateState> | null = null;
+let downloadEpoch = 0;
+let activeWinEpoch = -1;
+let activeMacAbortController: AbortController | null = null;
+let activeWinCancelToken: InstanceType<typeof CancellationToken> | null = null;
+let cachedMacRelease: CachedMacRelease | null = null;
+let stagedMacUpdate: StagedMacUpdate | null = null;
+let installing = false;
 
-const canAutoInstall = (): boolean => app.isPackaged && process.platform !== 'darwin';
+function getPendingUpdateDir(): string {
+  return path.join(app.getPath('userData'), 'pending-update');
+}
+
+function getMacZipPaths(version: string): { zipPath: string; partPath: string } {
+  const safeVer = version.replace(/[^a-zA-Z0-9._-]/g, '_');
+  const dir = getPendingUpdateDir();
+  const zipPath = path.join(dir, `S3-Finder-${safeVer}.zip`);
+  return { zipPath, partPath: `${zipPath}.part` };
+}
+
+function getWritableMacBundlePath(): string | null {
+  if (process.platform !== 'darwin' || !app.isPackaged) {
+    return null;
+  }
+  const bundlePath = resolveMacAppBundlePath(process.execPath);
+  if (!bundlePath) {
+    return null;
+  }
+  try {
+    fs.accessSync(path.dirname(bundlePath), fs.constants.W_OK | fs.constants.X_OK);
+    fs.accessSync(bundlePath, fs.constants.W_OK);
+    return bundlePath;
+  } catch {
+    return null;
+  }
+}
+
+const canAutoInstall = (): boolean => {
+  if (!app.isPackaged) return false;
+  if (process.platform !== 'darwin') return true;
+  if (!getWritableMacBundlePath()) return false;
+  if (cachedMacRelease) {
+    return Boolean(cachedMacRelease.zipUrl && cachedMacRelease.manifestUrl);
+  }
+  return true;
+};
 
 let state: UpdateState = {
   status: 'idle',
@@ -51,6 +123,25 @@ function setState(patch: Partial<UpdateState>): UpdateState {
   return state;
 }
 
+function cleanupPendingUpdateDir(opts: { keepPartForVersion?: string } = {}): void {
+  const dir = getPendingUpdateDir();
+  if (!fs.existsSync(dir)) return;
+  const keepPartName = opts.keepPartForVersion
+    ? path.basename(getMacZipPaths(opts.keepPartForVersion).partPath)
+    : null;
+
+  try {
+    for (const entry of fs.readdirSync(dir)) {
+      if (keepPartName && entry === keepPartName) {
+        continue;
+      }
+      fs.rmSync(path.join(dir, entry), { recursive: true, force: true });
+    }
+  } catch {
+    // Best-effort cleanup
+  }
+}
+
 async function fetchJsonWithTimeout(url: string, timeoutMs = 15000): Promise<GitHubReleasePayload> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -71,20 +162,41 @@ async function fetchJsonWithTimeout(url: string, timeoutMs = 15000): Promise<Git
   }
 }
 
-async function fetchTextWithTimeout(url: string, timeoutMs = 12000): Promise<string> {
+async function fetchTextWithTimeout(
+  url: string,
+  timeoutMs = 12000,
+  signal?: AbortSignal
+): Promise<string> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const onParentAbort = () => controller.abort();
+
+  if (signal) {
+    if (signal.aborted) {
+      clearTimeout(timer);
+      throw new DownloadCancelledError();
+    }
+    signal.addEventListener('abort', onParentAbort, { once: true });
+  }
+
   try {
     const res = await fetch(url, {
       headers: { 'User-Agent': USER_AGENT },
+      redirect: 'follow',
       signal: controller.signal,
     });
     if (!res.ok) {
       throw new Error(`HTTP ${res.status}`);
     }
     return await res.text();
+  } catch (err) {
+    if (signal?.aborted) {
+      throw new DownloadCancelledError();
+    }
+    throw err;
   } finally {
     clearTimeout(timer);
+    signal?.removeEventListener('abort', onParentAbort);
   }
 }
 
@@ -158,10 +270,20 @@ async function resolveChangelog(
 }
 
 export async function checkForUpdates(silent = false): Promise<UpdateState> {
+  if (state.status === 'downloading') {
+    return state;
+  }
+  if (silent && state.status === 'downloaded') {
+    return state;
+  }
   if (checkPromise) return checkPromise;
 
   checkPromise = (async () => {
-    setState({ status: 'checking', error: undefined });
+    setState({
+      status: 'checking',
+      error: undefined,
+      statusDetail: undefined,
+    });
     try {
       const release = await fetchLatestRelease();
       const currentVerStr = app.getVersion();
@@ -177,6 +299,9 @@ export async function checkForUpdates(silent = false): Promise<UpdateState> {
       const checkedAt = new Date().toISOString();
 
       if (cmp <= 0) {
+        cachedMacRelease = null;
+        stagedMacUpdate = null;
+        cleanupPendingUpdateDir();
         return setState({
           status: 'up-to-date',
           latestVersion,
@@ -184,20 +309,48 @@ export async function checkForUpdates(silent = false): Promise<UpdateState> {
           downloadUrl: undefined,
           changelog: [],
           progress: undefined,
+          canResume: false,
+          statusDetail: undefined,
           checkedAt,
         });
       }
 
       const changelog = await resolveChangelog(release.tagName, currentVerStr, latestVersion, release.body);
-      const downloadUrl =
-        process.platform === 'darwin'
-          ? pickMacDownloadUrl(release.assets) || release.htmlUrl
-          : release.htmlUrl;
+      let downloadUrl = release.htmlUrl;
 
-      if (canAutoInstall()) {
+      if (process.platform === 'darwin') {
+        const zipAsset = pickMacZipAsset(release.assets, process.arch);
+        const manifestAsset = pickMacManifestAsset(release.assets);
+        cachedMacRelease =
+          zipAsset && manifestAsset
+            ? {
+                version: latestVersion,
+                tagName: release.tagName,
+                zipName: zipAsset.name,
+                zipUrl: zipAsset.browser_download_url,
+                manifestUrl: manifestAsset.browser_download_url,
+              }
+            : {
+                version: latestVersion,
+                tagName: release.tagName,
+                zipName: '',
+                zipUrl: '',
+                manifestUrl: '',
+              };
+        downloadUrl = pickMacDownloadUrl(release.assets) || release.htmlUrl;
+        cleanupPendingUpdateDir({ keepPartForVersion: latestVersion });
+      }
+
+      if (canAutoInstall() && process.platform !== 'darwin') {
         // Prime electron-updater metadata in background so downloadUpdate() is ready immediately
         autoUpdater.checkForUpdates().catch(() => {});
       }
+
+      const { partPath } = getMacZipPaths(latestVersion);
+      const hasPart =
+        process.platform === 'darwin' &&
+        fs.existsSync(partPath) &&
+        fs.statSync(partPath).size > 0;
 
       return setState({
         status: 'available',
@@ -206,15 +359,18 @@ export async function checkForUpdates(silent = false): Promise<UpdateState> {
         downloadUrl,
         changelog,
         progress: undefined,
+        canResume: hasPart,
+        statusDetail: undefined,
         checkedAt,
       });
     } catch (err) {
       if (silent) {
-        return setState({ status: 'idle', error: undefined });
+        return setState({ status: 'idle', error: undefined, statusDetail: undefined });
       }
       return setState({
         status: 'error',
         error: err instanceof Error ? err.message : String(err),
+        statusDetail: undefined,
         checkedAt: new Date().toISOString(),
       });
     } finally {
@@ -225,6 +381,204 @@ export async function checkForUpdates(silent = false): Promise<UpdateState> {
   return checkPromise;
 }
 
+function findExtractedAppBundle(extractDir: string): string | null {
+  if (!fs.existsSync(extractDir)) return null;
+  const entries = fs.readdirSync(extractDir, { withFileTypes: true });
+  const appDirs = entries
+    .filter((e) => e.isDirectory() && e.name.endsWith('.app'))
+    .map((e) => path.join(extractDir, e.name));
+
+  if (appDirs.length === 0) return null;
+  const preferred = appDirs.find((p) => path.basename(p) === 'S3 Finder.app') ?? appDirs[0];
+  if (!fs.existsSync(path.join(preferred, 'Contents', 'Info.plist'))) {
+    return null;
+  }
+  return preferred;
+}
+
+async function runMacDownload(myEpoch: number): Promise<UpdateState> {
+  if (!cachedMacRelease?.zipUrl || !cachedMacRelease?.manifestUrl) {
+    await checkForUpdates(false);
+  }
+  if (myEpoch !== downloadEpoch) {
+    return state;
+  }
+
+  const targetRelease = cachedMacRelease;
+  const targetAppPath = getWritableMacBundlePath();
+  if (!targetRelease?.zipUrl || !targetRelease?.manifestUrl || !targetAppPath) {
+    const fallbackUrl = state.downloadUrl || state.releaseUrl || GITHUB_WEB_LATEST;
+    await shell.openExternal(fallbackUrl);
+    return state;
+  }
+
+  const controller = new AbortController();
+  activeMacAbortController = controller;
+
+  const { zipPath, partPath } = getMacZipPaths(targetRelease.version);
+  const existingPartBytes = fs.existsSync(partPath) ? fs.statSync(partPath).size : 0;
+
+  setState({
+    status: 'downloading',
+    error: undefined,
+    canResume: existingPartBytes > 0,
+    statusDetail: 'Fetching update checksum manifest…',
+    progress: {
+      percent: 0,
+      transferred: existingPartBytes,
+      total: 0,
+      bytesPerSecond: 0,
+    },
+  });
+
+  const extractDir = path.join(getPendingUpdateDir(), `extract-${targetRelease.version}-${Date.now()}`);
+
+  try {
+    const manifestYaml = await fetchTextWithTimeout(targetRelease.manifestUrl, 15000, controller.signal);
+    if (myEpoch !== downloadEpoch) return state;
+
+    const manifestEntry = parseMacManifest(manifestYaml, targetRelease.zipName);
+    if (!manifestEntry) {
+      throw new Error(`Could not find SHA-512 checksum for ${targetRelease.zipName} in latest-mac.yml`);
+    }
+
+    if (existingPartBytes > 0 && manifestEntry.size) {
+      setState({
+        progress: {
+          percent: Math.min(99, Math.round((existingPartBytes / manifestEntry.size) * 100)),
+          transferred: existingPartBytes,
+          total: manifestEntry.size,
+          bytesPerSecond: 0,
+        },
+      });
+    }
+
+    await downloadFileWithResume({
+      url: targetRelease.zipUrl,
+      destPath: zipPath,
+      partPath,
+      expectedSha512Base64: manifestEntry.sha512,
+      expectedSize: manifestEntry.size,
+      headers: { 'User-Agent': USER_AGENT },
+      signal: controller.signal,
+      onProgress: (progress) => {
+        if (myEpoch !== downloadEpoch) return;
+        setState({ status: 'downloading', progress });
+      },
+      onStatusDetail: (detail) => {
+        if (myEpoch !== downloadEpoch) return;
+        setState({ statusDetail: detail });
+      },
+    });
+
+    if (myEpoch !== downloadEpoch || controller.signal.aborted) {
+      return state;
+    }
+
+    setState({ statusDetail: 'Extracting application bundle…' });
+    fs.rmSync(extractDir, { recursive: true, force: true });
+    fs.mkdirSync(extractDir, { recursive: true });
+
+    await execFileAsync('ditto', ['-xk', zipPath, extractDir], {
+      signal: controller.signal,
+    });
+
+    if (myEpoch !== downloadEpoch || controller.signal.aborted) {
+      fs.rmSync(extractDir, { recursive: true, force: true });
+      return state;
+    }
+
+    const extractedAppPath = findExtractedAppBundle(extractDir);
+    if (!extractedAppPath) {
+      throw new Error('Extracted update archive did not contain a valid macOS .app bundle');
+    }
+
+    await execFileAsync('xattr', ['-dr', 'com.apple.quarantine', extractedAppPath]).catch(() => {});
+
+    if (myEpoch !== downloadEpoch || controller.signal.aborted) {
+      fs.rmSync(extractDir, { recursive: true, force: true });
+      return state;
+    }
+
+    fs.rmSync(zipPath, { force: true });
+    stagedMacUpdate = {
+      version: targetRelease.version,
+      targetAppPath,
+      extractedAppPath,
+      extractDir,
+    };
+
+    const totalSize = manifestEntry.size || state.progress?.total || 0;
+    return setState({
+      status: 'downloaded',
+      canResume: false,
+      statusDetail: undefined,
+      error: undefined,
+      progress: {
+        percent: 100,
+        transferred: totalSize,
+        total: totalSize,
+        bytesPerSecond: 0,
+      },
+    });
+  } catch (err) {
+    fs.rmSync(extractDir, { recursive: true, force: true });
+
+    if (myEpoch !== downloadEpoch || err instanceof DownloadCancelledError) {
+      return state;
+    }
+
+    const hasPart = fs.existsSync(partPath) && fs.statSync(partPath).size > 0;
+    return setState({
+      status: 'error',
+      canResume: hasPart,
+      statusDetail: undefined,
+      error: err instanceof Error ? err.message : String(err),
+    });
+  } finally {
+    if (activeMacAbortController === controller) {
+      activeMacAbortController = null;
+    }
+  }
+}
+
+async function runDesktopUpdaterDownload(myEpoch: number): Promise<UpdateState> {
+  const token = new CancellationToken();
+  activeWinCancelToken = token;
+  activeWinEpoch = myEpoch;
+
+  setState({
+    status: 'downloading',
+    error: undefined,
+    canResume: false,
+    statusDetail: undefined,
+    progress: { percent: 0, transferred: 0, total: 0, bytesPerSecond: 0 },
+  });
+
+  try {
+    await autoUpdater.checkForUpdates();
+    if (myEpoch !== downloadEpoch || token.cancelled) {
+      return state;
+    }
+    await autoUpdater.downloadUpdate(token);
+    return state;
+  } catch (err) {
+    if (myEpoch !== downloadEpoch || token.cancelled) {
+      return state;
+    }
+    return setState({
+      status: 'error',
+      statusDetail: undefined,
+      canResume: false,
+      error: err instanceof Error ? err.message : String(err),
+    });
+  } finally {
+    if (activeWinCancelToken === token) {
+      activeWinCancelToken = null;
+    }
+  }
+}
+
 export async function downloadUpdate(): Promise<UpdateState> {
   if (!canAutoInstall()) {
     const target = state.downloadUrl || state.releaseUrl || GITHUB_WEB_LATEST;
@@ -232,31 +586,142 @@ export async function downloadUpdate(): Promise<UpdateState> {
     return state;
   }
 
-  if (state.status === 'downloading' || state.status === 'downloaded') {
+  if (downloadPromise) {
+    return downloadPromise;
+  }
+
+  if (state.status === 'downloaded') {
     return state;
   }
 
-  setState({
-    status: 'downloading',
-    error: undefined,
-    progress: { percent: 0, transferred: 0, total: 0, bytesPerSecond: 0 },
+  const myEpoch = ++downloadEpoch;
+  stagedMacUpdate = null;
+
+  const runner =
+    process.platform === 'darwin'
+      ? runMacDownload(myEpoch)
+      : runDesktopUpdaterDownload(myEpoch);
+
+  downloadPromise = runner.finally(() => {
+    if (myEpoch === downloadEpoch) {
+      downloadPromise = null;
+    } else if (downloadPromise) {
+      // Only clear if another download isn't holding downloadPromise;
+      // cancelDownload clears downloadPromise synchronously.
+    }
   });
 
-  try {
-    await autoUpdater.checkForUpdates();
-    await autoUpdater.downloadUpdate();
-    return state;
-  } catch (err) {
-    return setState({
-      status: 'error',
-      error: err instanceof Error ? err.message : String(err),
-    });
+  return downloadPromise;
+}
+
+export function cancelDownload(): UpdateState {
+  downloadEpoch += 1;
+  activeWinEpoch = -1;
+  downloadPromise = null;
+  stagedMacUpdate = null;
+
+  if (activeMacAbortController) {
+    activeMacAbortController.abort();
+    activeMacAbortController = null;
   }
+
+  if (activeWinCancelToken) {
+    activeWinCancelToken.cancel();
+    activeWinCancelToken = null;
+  }
+
+  if (process.platform === 'darwin') {
+    cleanupPendingUpdateDir();
+  }
+
+  return setState({
+    status: state.latestVersion ? 'available' : 'idle',
+    progress: undefined,
+    error: undefined,
+    statusDetail: undefined,
+    canResume: false,
+  });
+}
+
+function runMacInstallScript(staged: StagedMacUpdate): void {
+  const pendingDir = getPendingUpdateDir();
+  fs.mkdirSync(pendingDir, { recursive: true });
+  const scriptPath = path.join(pendingDir, 'apply-update.sh');
+  const backupAppPath = `${staged.targetAppPath}.backup-${Date.now()}`;
+
+  const script = `#!/bin/sh
+set -u
+OLD_PID="$1"
+TARGET_APP="$2"
+NEW_APP="$3"
+BACKUP_APP="$4"
+CLEANUP_DIR="$5"
+
+WAIT=0
+while kill -0 "$OLD_PID" 2>/dev/null; do
+  if [ "$WAIT" -ge 150 ]; then
+    exit 1
+  fi
+  sleep 0.1
+  WAIT=$((WAIT + 1))
+done
+
+rm -rf "$BACKUP_APP"
+if ! mv "$TARGET_APP" "$BACKUP_APP"; then
+  exit 1
+fi
+
+if ! mv "$NEW_APP" "$TARGET_APP"; then
+  mv "$BACKUP_APP" "$TARGET_APP" 2>/dev/null || true
+  exit 1
+fi
+
+rm -rf "$BACKUP_APP" "$CLEANUP_DIR"
+xattr -dr com.apple.quarantine "$TARGET_APP" 2>/dev/null || true
+open -n "$TARGET_APP"
+`;
+
+  fs.writeFileSync(scriptPath, script, { mode: 0o700 });
+  const child = spawn(
+    '/bin/sh',
+    [
+      scriptPath,
+      String(process.pid),
+      staged.targetAppPath,
+      staged.extractedAppPath,
+      backupAppPath,
+      staged.extractDir,
+    ],
+    {
+      detached: true,
+      stdio: 'ignore',
+    }
+  );
+  child.unref();
 }
 
 export function installUpdate(): void {
-  if (!canAutoInstall() || state.status !== 'downloaded') return;
-  autoUpdater.quitAndInstall();
+  if (!canAutoInstall() || state.status !== 'downloaded' || installing) {
+    return;
+  }
+
+  if (process.platform !== 'darwin') {
+    installing = true;
+    autoUpdater.quitAndInstall(true, true);
+    return;
+  }
+
+  if (!stagedMacUpdate || !fs.existsSync(stagedMacUpdate.extractedAppPath) || !getWritableMacBundlePath()) {
+    setState({
+      status: 'error',
+      error: 'Staged update is missing or the app folder is read-only. Please download from GitHub.',
+    });
+    return;
+  }
+
+  installing = true;
+  runMacInstallScript(stagedMacUpdate);
+  app.quit();
 }
 
 export function initUpdater(getWindow: () => BrowserWindow | null): void {
@@ -264,10 +729,40 @@ export function initUpdater(getWindow: () => BrowserWindow | null): void {
   if (initialized) return;
   initialized = true;
 
+  // Clean up any leftover zip/extract/scripts from prior updates, preserving valid .part files
+  try {
+    const dir = getPendingUpdateDir();
+    if (fs.existsSync(dir)) {
+      for (const entry of fs.readdirSync(dir)) {
+        if (!entry.endsWith('.part')) {
+          fs.rmSync(path.join(dir, entry), { recursive: true, force: true });
+        }
+      }
+    }
+  } catch {
+    // Ignore startup cleanup failure
+  }
+
+  app.on('before-quit', () => {
+    // Abort any active download cleanly while preserving .part on disk for resume
+    downloadEpoch += 1;
+    activeWinEpoch = -1;
+    downloadPromise = null;
+    if (activeMacAbortController) {
+      activeMacAbortController.abort();
+      activeMacAbortController = null;
+    }
+    if (activeWinCancelToken) {
+      activeWinCancelToken.cancel();
+      activeWinCancelToken = null;
+    }
+  });
+
   autoUpdater.autoDownload = false;
   autoUpdater.autoInstallOnAppQuit = true;
 
   autoUpdater.on('download-progress', (progress) => {
+    if (activeWinEpoch !== downloadEpoch || state.status !== 'downloading') return;
     setState({
       status: 'downloading',
       progress: {
@@ -280,24 +775,40 @@ export function initUpdater(getWindow: () => BrowserWindow | null): void {
   });
 
   autoUpdater.on('update-downloaded', () => {
+    if (activeWinEpoch !== downloadEpoch) return;
     setState({
       status: 'downloaded',
+      statusDetail: undefined,
+      canResume: false,
       progress: state.progress ? { ...state.progress, percent: 100 } : undefined,
     });
   });
 
+  autoUpdater.on('update-cancelled', () => {
+    if (activeWinEpoch !== downloadEpoch) return;
+    setState({
+      status: state.latestVersion ? 'available' : 'idle',
+      progress: undefined,
+      error: undefined,
+      statusDetail: undefined,
+      canResume: false,
+    });
+  });
+
   autoUpdater.on('error', (err) => {
-    if (state.status === 'downloading') {
-      setState({
-        status: 'error',
-        error: err instanceof Error ? err.message : String(err),
-      });
-    }
+    if (activeWinEpoch !== downloadEpoch || state.status !== 'downloading') return;
+    setState({
+      status: 'error',
+      statusDetail: undefined,
+      canResume: false,
+      error: err instanceof Error ? err.message : String(err),
+    });
   });
 
   ipcMain.handle('updater:get-state', () => state);
   ipcMain.handle('updater:check', () => checkForUpdates(false));
   ipcMain.handle('updater:download', () => downloadUpdate());
+  ipcMain.handle('updater:cancel', () => cancelDownload());
   ipcMain.handle('updater:install', () => installUpdate());
   ipcMain.handle('updater:open-release', () => {
     const target = state.releaseUrl || GITHUB_WEB_LATEST;

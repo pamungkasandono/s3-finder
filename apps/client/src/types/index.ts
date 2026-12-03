@@ -63,6 +63,8 @@ export interface DesktopUpdateState {
   downloadUrl?: string;
   changelog: DesktopChangelogEntry[];
   canAutoInstall: boolean;
+  canResume?: boolean;
+  statusDetail?: string;
   progress?: DesktopUpdateProgress;
   error?: string;
   checkedAt?: string;
@@ -72,6 +74,7 @@ export interface DesktopUpdaterAPI {
   getState: () => Promise<DesktopUpdateState>;
   checkForUpdates: () => Promise<DesktopUpdateState>;
   downloadUpdate: () => Promise<DesktopUpdateState>;
+  cancelDownload?: () => Promise<DesktopUpdateState>;
   installUpdate: () => Promise<void>;
   openReleasePage: () => Promise<void>;
   onStateChange: (callback: (state: DesktopUpdateState) => void) => () => void;

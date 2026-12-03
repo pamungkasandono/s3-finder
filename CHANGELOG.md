@@ -8,6 +8,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.2.5] - 2026-12-03
+
+### Added
+- **macOS In-App Auto-Updater (Unsigned Bundle Swap)**: Added resilient in-app download and installation for macOS (`S3-Finder-*-arm64.zip` + `latest-mac.yml` SHA-512 verification) with HTTP `Range` (`206`) resume via `.part` files, 30s stall timeout, 3x exponential-backoff auto-retry, `ditto` extraction, and atomic `.app` bundle swap with rollback and relaunch (falling back cleanly to `.dmg` on read-only mounts).
+- **Update Cancel, Resume, & Speed Controls**: Added a `Cancel` download control (`updater:cancel`, using `AbortController` on macOS and `CancellationToken` on Windows/Linux), `Resume Download` / `Retry Download` actions on interrupted transfers, transfer speed (`KB/s` / `MB/s`), and retry/verification status details in `UpdateModal`.
+
+### Changed
+- **Silent One-Click Restart on Windows & Linux**: Switched `autoUpdater.quitAndInstall(true, true)` in `apps/desktop/src/updater.ts` so Windows/Linux updates install silently without reopening the NSIS wizard and automatically relaunch the updated app.
+
+### Fixed
+- **Updater Concurrency Guards**: Added monotonic `downloadEpoch`, single-flight download locking, and `checkForUpdates()` guards so cancelled downloads, double-clicks, or background update checks cannot race with or overwrite active download state.
+
 ## [0.2.4] - 2026-12-03
 
 ### Added

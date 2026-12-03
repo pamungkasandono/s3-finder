@@ -1,4 +1,4 @@
-import { Download, ExternalLink, RefreshCw, RotateCcw, CheckCircle2, AlertCircle } from 'lucide-react';
+import { Download, ExternalLink, RefreshCw, RotateCcw, CheckCircle2, AlertCircle, X } from 'lucide-react';
 import { Modal } from '../Modal';
 import type { DesktopUpdateState } from '../../types';
 
@@ -8,6 +8,7 @@ interface UpdateModalProps {
   onClose: () => void;
   onCheckForUpdates: () => void;
   onDownloadUpdate: () => void;
+  onCancelDownload?: () => void;
   onInstallUpdate: () => void;
   onOpenReleasePage: () => void;
 }
@@ -15,6 +16,14 @@ interface UpdateModalProps {
 function formatBytes(bytes: number): string {
   if (!bytes || bytes <= 0) return '0 MB';
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function formatSpeed(bytesPerSecond: number): string | null {
+  if (!bytesPerSecond || bytesPerSecond <= 0) return null;
+  if (bytesPerSecond >= 1024 * 1024) {
+    return `${(bytesPerSecond / (1024 * 1024)).toFixed(1)} MB/s`;
+  }
+  return `${Math.round(bytesPerSecond / 1024)} KB/s`;
 }
 
 function renderChangelogLine(line: string, index: number) {
@@ -61,6 +70,7 @@ export function UpdateModal({
   onClose,
   onCheckForUpdates,
   onDownloadUpdate,
+  onCancelDownload,
   onInstallUpdate,
   onOpenReleasePage,
 }: UpdateModalProps) {
@@ -69,7 +79,11 @@ export function UpdateModal({
   const latestVersion = updateState?.latestVersion;
   const changelog = updateState?.changelog ?? [];
   const canAutoInstall = updateState?.canAutoInstall ?? false;
+  const canResume = Boolean(updateState?.canResume);
+  const statusDetail = updateState?.statusDetail;
   const progress = updateState?.progress;
+  const speedText = progress ? formatSpeed(progress.bytesPerSecond) : null;
+  const canRetryDownload = status === 'error' && canAutoInstall && Boolean(latestVersion);
 
   return (
     <Modal isOpen={isOpen} onClose={onClose} title="Software Update" size="lg">
@@ -82,7 +96,7 @@ export function UpdateModal({
               <span className="text-xs font-mono font-medium text-foreground px-1.5 py-0.5 rounded bg-background-tertiary whitespace-nowrap">
                 v{currentVersion}
               </span>
-              {status === 'available' && latestVersion && (
+              {(status === 'available' || status === 'downloading' || (status === 'error' && latestVersion)) && latestVersion && (
                 <>
                   <span className="text-xs text-foreground-muted" aria-hidden="true">→</span>
                   <span className="text-xs font-mono font-medium text-accent-pink px-2 py-0.5 rounded bg-accent-pink/10 whitespace-nowrap">
@@ -98,12 +112,30 @@ export function UpdateModal({
               )}
             </div>
 
-            <div className="flex items-center gap-2 flex-shrink-0">
-              {(status === 'idle' || status === 'up-to-date' || status === 'error') && (
+            <div className="flex flex-wrap items-center gap-2 flex-shrink-0">
+              {(status === 'idle' || status === 'up-to-date' || (status === 'error' && !canRetryDownload)) && (
                 <button onClick={onCheckForUpdates} className="btn btn-primary text-xs h-8 px-3 whitespace-nowrap">
                   <RefreshCw className="w-3.5 h-3.5" />
                   <span>Check for Updates</span>
                 </button>
+              )}
+              {canRetryDownload && (
+                <>
+                  {canResume && onCancelDownload && (
+                    <button onClick={onCancelDownload} className="btn btn-secondary text-xs h-8 px-2.5 whitespace-nowrap">
+                      <X className="w-3.5 h-3.5" />
+                      <span>Cancel</span>
+                    </button>
+                  )}
+                  <button onClick={onOpenReleasePage} className="btn btn-secondary text-xs h-8 px-2.5 whitespace-nowrap" title="Open on GitHub">
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    <span>GitHub</span>
+                  </button>
+                  <button onClick={onDownloadUpdate} className="btn btn-primary text-xs h-8 px-3 whitespace-nowrap">
+                    <Download className="w-3.5 h-3.5" />
+                    <span>{canResume ? 'Resume Download' : 'Retry Download'}</span>
+                  </button>
+                </>
               )}
               {status === 'checking' && (
                 <button disabled className="btn btn-secondary text-xs h-8 px-3 opacity-60 cursor-not-allowed whitespace-nowrap">
@@ -119,9 +151,15 @@ export function UpdateModal({
                   </button>
                   <button onClick={onDownloadUpdate} className="btn btn-primary text-xs h-8 px-3 whitespace-nowrap">
                     <Download className="w-3.5 h-3.5" />
-                    <span>{canAutoInstall ? 'Update Now' : 'Download Installer'}</span>
+                    <span>{canAutoInstall ? (canResume ? 'Resume Update' : 'Update Now') : 'Download Installer'}</span>
                   </button>
                 </>
+              )}
+              {status === 'downloading' && onCancelDownload && (
+                <button onClick={onCancelDownload} className="btn btn-secondary text-xs h-8 px-3 whitespace-nowrap">
+                  <X className="w-3.5 h-3.5" />
+                  <span>Cancel</span>
+                </button>
               )}
               {status === 'downloaded' && (
                 <button onClick={onInstallUpdate} className="btn btn-primary text-xs h-8 px-3 whitespace-nowrap">
@@ -138,14 +176,21 @@ export function UpdateModal({
           {status === 'available' && (
             <p className="text-xs text-foreground-secondary">
               {canAutoInstall
-                ? 'Update now or review the release notes below before installing.'
+                ? canResume
+                  ? 'A partial update download was saved. Resume when ready or review release notes below.'
+                  : 'Update now or review the release notes below before installing.'
                 : 'Download the latest installer or review the release notes below.'}
             </p>
           )}
           {status === 'downloading' && (
-            <p className="text-xs text-foreground-secondary tabular-nums">
-              Downloading update… {progress ? `${progress.percent}% (${formatBytes(progress.transferred)} / ${formatBytes(progress.total)})` : ''}
-            </p>
+            <div className="space-y-1">
+              <p className="text-xs text-foreground-secondary tabular-nums">
+                Downloading update… {progress ? `${progress.percent}% (${formatBytes(progress.transferred)}${progress.total > 0 ? ` / ${formatBytes(progress.total)}` : ''}${speedText ? ` · ${speedText}` : ''})` : ''}
+              </p>
+              {statusDetail && (
+                <p className="text-xs text-foreground-muted">{statusDetail}</p>
+              )}
+            </div>
           )}
           {status === 'downloaded' && (
             <p className="text-xs text-accent-green">
@@ -153,18 +198,25 @@ export function UpdateModal({
             </p>
           )}
           {status === 'error' && (
-            <p className="inline-flex items-center gap-1.5 text-xs text-accent-red">
-              <AlertCircle className="w-3.5 h-3.5 flex-shrink-0" />
-              <span>{updateState?.error || 'Failed to check for updates.'}</span>
-            </p>
+            <div className="space-y-1">
+              <p className="inline-flex items-center gap-1.5 text-xs text-accent-red">
+                <AlertCircle className="w-3.5 h-3.5 flex-shrink-0" />
+                <span>{updateState?.error || 'Failed to check for updates.'}</span>
+              </p>
+              {canResume && progress && (
+                <p className="text-xs text-foreground-muted tabular-nums">
+                  Saved {formatBytes(progress.transferred)}{progress.total > 0 ? ` of ${formatBytes(progress.total)}` : ''} ({progress.percent}%). Click Resume Download to continue.
+                </p>
+              )}
+            </div>
           )}
         </div>
 
         {/* Download Progress Bar */}
-        {status === 'downloading' && (
+        {(status === 'downloading' || (status === 'error' && canResume && progress)) && (
           <div className="w-full h-2 rounded-full bg-background-tertiary overflow-hidden">
             <div
-              className="h-full bg-accent-pink transition-all duration-200"
+              className={`h-full transition-all duration-200 ${status === 'error' ? 'bg-accent-purple/70' : 'bg-accent-pink'}`}
               style={{ width: `${Math.min(100, Math.max(0, progress?.percent ?? 0))}%` }}
             />
           </div>
