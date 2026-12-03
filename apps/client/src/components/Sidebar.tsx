@@ -123,6 +123,18 @@ export function Sidebar({
         }
     }, []);
 
+    const isResumable = Boolean(
+        updateState?.canResume && (updateState.status === 'error' || updateState.status === 'available')
+    );
+    const resumeLabel =
+        updateState?.progress?.percent !== undefined
+            ? `Resume Update (${updateState.progress.percent}%)`
+            : 'Resume Update';
+    const isUpdateHighlighted =
+        updateState?.status === 'available' ||
+        updateState?.status === 'downloaded' ||
+        isResumable;
+
     // ── Expanded content (shared between desktop and mobile) ──
     const renderExpanded = (idPrefix: 'desktop' | 'mobile') => (
         <>
@@ -272,7 +284,7 @@ export function Sidebar({
                     <button
                         onClick={onOpenUpdateModal}
                         className={`w-full flex items-center gap-2 h-8 px-2.5 text-xs transition-colors cursor-pointer rounded-md hover:bg-background-hover ${
-                            updateState?.status === 'available' || updateState?.status === 'downloaded'
+                            isUpdateHighlighted
                                 ? 'text-accent-pink hover:text-accent-pink/80 font-medium'
                                 : 'text-foreground-muted hover:text-foreground'
                         }`}
@@ -280,23 +292,25 @@ export function Sidebar({
                     >
                         {updateState?.status === 'checking' || updateState?.status === 'downloading' ? (
                             <RefreshCw className="w-3.5 h-3.5 flex-shrink-0 animate-spin" />
-                        ) : updateState?.status === 'available' || updateState?.status === 'downloaded' ? (
+                        ) : isUpdateHighlighted ? (
                             <ArrowDownCircle className="w-3.5 h-3.5 flex-shrink-0" />
                         ) : (
                             <RefreshCw className="w-3.5 h-3.5 flex-shrink-0" />
                         )}
                         <span className="flex-1 truncate text-left">
-                            {updateState?.status === 'available' && updateState.latestVersion
-                                ? `Update v${updateState.latestVersion}`
-                                : updateState?.status === 'downloaded'
-                                  ? 'Restart to Update'
-                                  : updateState?.status === 'downloading'
-                                    ? `Updating… ${updateState.progress?.percent ?? 0}%`
-                                    : updateState?.status === 'checking'
-                                      ? 'Checking updates…'
-                                      : 'Check for Updates'}
+                            {isResumable
+                                ? resumeLabel
+                                : updateState?.status === 'available' && updateState.latestVersion
+                                  ? `Update v${updateState.latestVersion}`
+                                  : updateState?.status === 'downloaded'
+                                    ? 'Restart to Update'
+                                    : updateState?.status === 'downloading'
+                                      ? `Updating… ${updateState.progress?.percent ?? 0}%`
+                                      : updateState?.status === 'checking'
+                                        ? 'Checking updates…'
+                                        : 'Check for Updates'}
                         </span>
-                        {updateState?.currentVersion && updateState.status !== 'available' && updateState.status !== 'downloaded' && (
+                        {updateState?.currentVersion && !isUpdateHighlighted && (
                             <span className="text-[10px] font-mono text-foreground-muted">v{updateState.currentVersion}</span>
                         )}
                     </button>
@@ -354,22 +368,26 @@ export function Sidebar({
                 <button
                     onClick={onOpenUpdateModal}
                     className={`relative w-8 h-8 flex items-center justify-center transition-colors flex-shrink-0 rounded-md ${
-                        updateState?.status === 'available' || updateState?.status === 'downloaded'
+                        isUpdateHighlighted
                             ? 'text-accent-pink hover:text-accent-pink/80'
                             : 'text-foreground-muted hover:text-foreground'
                     }`}
                     aria-label="Check for Updates"
                     title={
-                        updateState?.status === 'available' && updateState.latestVersion
-                            ? `Update available: v${updateState.latestVersion}`
-                            : updateState?.status === 'downloaded'
-                              ? 'Restart to install update'
-                              : 'Check for Updates'
+                        isResumable
+                            ? resumeLabel
+                            : updateState?.status === 'downloading'
+                              ? `Updating… ${updateState.progress?.percent ?? 0}%`
+                              : updateState?.status === 'available' && updateState.latestVersion
+                                ? `Update available: v${updateState.latestVersion}`
+                                : updateState?.status === 'downloaded'
+                                  ? 'Restart to install update'
+                                  : 'Check for Updates'
                     }
                 >
                     {updateState?.status === 'checking' || updateState?.status === 'downloading' ? (
                         <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                    ) : updateState?.status === 'available' || updateState?.status === 'downloaded' ? (
+                    ) : isUpdateHighlighted ? (
                         <>
                             <ArrowDownCircle className="w-3.5 h-3.5" />
                             <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-accent-pink" />

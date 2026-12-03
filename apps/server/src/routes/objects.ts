@@ -65,8 +65,8 @@ router.get('/:bucket/search/stream', async (req: Request, res: Response) => {
     if (prefix && prefix.includes('../')) {
       return res.status(400).json({ error: 'Invalid prefix' });
     }
-    if (!query || query.length < 2) {
-      return res.status(400).json({ error: 'Search query must be at least 2 characters' });
+    if (!query || query.length < 3) {
+      return res.status(400).json({ error: 'Search query must be at least 3 characters' });
     }
   } catch (error: any) {
     const { message, s3Code, status } = getS3ErrorDetails(error);
@@ -116,7 +116,7 @@ router.get('/:bucket/search', async (req: Request, res: Response) => {
     if (prefix && prefix.includes('../')) {
       return res.status(400).json({ error: 'Invalid prefix' });
     }
-    if (!query || query.length < 2) {
+    if (!query || query.length < 3) {
       return res.json({ results: [], truncated: false });
     }
 

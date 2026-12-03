@@ -420,7 +420,7 @@ export default function App() {
   // Progressive SSE S3 search runs explicitly on Enter or clicking "Search" (or "Scan more").
   const handleDeepSearch = useCallback((continuationToken?: string) => {
     const trimmed = searchQuery.trim();
-    if (!selectedBucket || trimmed.length < 2) return;
+    if (!selectedBucket || trimmed.length < 3) return;
     const prefix = currentPath;
 
     searchAbortRef.current?.();
@@ -1287,15 +1287,15 @@ export default function App() {
         {/* Dedicated Object Search Toolbar (scoped to active breadcrumb path) */}
         {selectedBucket && activeConnection && (
           <div className="flex flex-wrap items-center justify-between gap-2 px-3 sm:px-4 py-1.5 border-b border-border bg-background-secondary/50 flex-shrink-0">
-            <div className="flex items-center flex-1 min-w-[220px] max-w-lg">
-              <div className="flex items-center gap-2 flex-1 min-w-0 h-7 px-2.5 rounded-l-md border border-r-0 border-border bg-background hover:border-border-hover focus-within:border-accent-pink transition-colors">
+            <div className="flex items-center gap-2 flex-1 min-w-[220px] max-w-lg">
+              <div className="flex items-center gap-2 flex-1 min-w-0 h-7 px-2.5 rounded-md border border-border bg-background hover:border-border-hover focus-within:border-accent-pink transition-colors">
                 <Search className="w-3.5 h-3.5 text-foreground-muted flex-shrink-0" aria-hidden="true" />
                 <input
                   type="text"
                   value={searchQuery}
                   onChange={e => setSearchQuery(e.target.value)}
                   onKeyDown={e => {
-                    if (e.key === 'Enter' && searchQuery.trim().length >= 2) {
+                    if (e.key === 'Enter' && searchQuery.trim().length >= 3) {
                       e.preventDefault();
                       handleDeepSearch();
                     } else if (e.key === 'Escape' && searchQuery) {
@@ -1323,16 +1323,18 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => handleDeepSearch()}
-                disabled={searchQuery.trim().length < 2 || searching}
-                className="btn btn-secondary h-7 px-3 text-xs rounded-l-none rounded-r-md flex-shrink-0"
-                title="Search recursively in current folder (Enter)"
+                disabled={searchQuery.trim().length < 3 || searching}
+                className="btn btn-secondary h-7 px-3 text-xs rounded-md flex-shrink-0"
+                title={searchQuery.trim().length < 3 ? 'Enter at least 3 characters to search' : 'Search recursively in current folder (Enter)'}
               >
                 Search
               </button>
             </div>
 
             <div className="flex items-center gap-2 text-xs">
-              {searching ? (
+              {!searching && searchResults === null && searchQuery.trim().length > 0 && searchQuery.trim().length < 3 ? (
+                <span className="text-foreground-muted">Enter at least 3 characters</span>
+              ) : searching ? (
                 <div className="flex items-center gap-2 text-foreground-secondary tabular-nums">
                   <Spinner className="w-3.5 h-3.5 text-accent-pink" label="Scanning S3" />
                   <span>

@@ -8,6 +8,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.2.6] - 2026-12-04
+
+### Changed
+- **3-Character Minimum Search**: Raised the recursive S3 search minimum query length from 2 to 3 characters across both client (`apps/client/src/App.tsx`) and server (`/search` & `/search/stream` in `apps/server/src/routes/objects.ts`), with an inline `Enter at least 3 characters` hint.
+- **Sidebar Resume Update Indicator**: Added `Resume Update (XX%)` label and accent indicator in both expanded and collapsed sidebar views (plus live `Updating… XX%` collapsed tooltip) in `apps/client/src/components/Sidebar.tsx`.
+
+### Fixed
+- **Search Input & Button Border Overlap**: Separated the search input and `Search` button with `gap-2` and independent `rounded-md` borders so the button no longer clips or overlaps the focused input border.
+
 ## [0.2.5] - 2026-12-03
 
 ### Added
