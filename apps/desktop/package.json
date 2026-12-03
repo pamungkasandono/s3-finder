@@ -1,6 +1,6 @@
 {
   "name": "s3-finder-desktop",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "Local-only desktop application for S3 Finder",
   "private": true,
   "type": "module",
