@@ -5,6 +5,22 @@ const API_BASE = '/api';
 
 export type { Bucket, S3Object };
 
+type UnauthorizedListener = (reason?: 'vault_locked') => void;
+const unauthorizedListeners = new Set<UnauthorizedListener>();
+
+export function onUnauthorized(listener: UnauthorizedListener): () => void {
+  unauthorizedListeners.add(listener);
+  return () => {
+    unauthorizedListeners.delete(listener);
+  };
+}
+
+function notifyUnauthorized(reason?: 'vault_locked'): void {
+  for (const listener of unauthorizedListeners) {
+    listener(reason);
+  }
+}
+
 // Dedup concurrent requests: navigating fast fires multiple list calls for the
 // same key, so we track in-flight requests and abort the stale one before starting a new one.
 const activeRequests = new Map<string, AbortController>();
@@ -125,6 +141,15 @@ async function handleResponse<T>(response: Response): Promise<T> {
     // in different response fields, so we check all known locations.
     const s3Code = data.s3Code || data.code || data.Code;
     const message = data.error || data.message || data.Message || 'Request failed';
+
+    if (response.status === 401) {
+      const isAuthCheckOrLogin =
+        response.url.includes('/api/auth/login') ||
+        response.url.includes('/api/auth/status');
+      if (!isAuthCheckOrLogin || s3Code === 'VAULT_LOCKED') {
+        notifyUnauthorized(s3Code === 'VAULT_LOCKED' ? 'vault_locked' : undefined);
+      }
+    }
 
     // Create detailed error
     const error = new ApiError(message, response.status, undefined, s3Code);
@@ -376,6 +401,13 @@ export function searchObjectsStream(
         return;
       } catch { /* fallback below */ }
     }
+    getAuthStatus()
+      .then((status) => {
+        if (!status.authenticated) {
+          notifyUnauthorized('vault_locked');
+        }
+      })
+      .catch(() => {});
     opts.onError('Search connection interrupted');
   });
 
@@ -496,6 +528,9 @@ export async function uploadFiles(
           const data = JSON.parse(xhr.responseText);
           const s3Code = data.s3Code || data.code || data.Code;
           const message = data.error || data.message || data.Message || 'Upload failed';
+          if (xhr.status === 401) {
+            notifyUnauthorized(s3Code === 'VAULT_LOCKED' ? 'vault_locked' : undefined);
+          }
           const error = new ApiError(message, xhr.status, undefined, s3Code);
           error.message = error.getUserMessage();
           reject(error);

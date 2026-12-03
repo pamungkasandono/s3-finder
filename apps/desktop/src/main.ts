@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Menu, shell, dialog, type MenuItemConstructorOptions } from 'electron';
+import { app, BrowserWindow, Menu, shell, dialog, powerMonitor, type MenuItemConstructorOptions } from 'electron';
 import path from 'path';
 import { fileURLToPath, pathToFileURL } from 'url';
 import { initUpdater, scheduleStartupUpdateCheck } from './updater.js';
@@ -9,6 +9,7 @@ const __dirname = path.dirname(__filename);
 interface ServerHandle {
   port: number;
   host: string;
+  lockVault: () => void;
   close: () => Promise<void>;
 }
 
@@ -295,6 +296,12 @@ if (gotLock) {
     const { win, initialLoad } = createMainWindow();
     try {
       const url = await startEmbeddedServer();
+      powerMonitor.on('suspend', () => {
+        serverHandle?.lockVault();
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('vault:locked', { reason: 'sleep' });
+        }
+      });
       if (win.isDestroyed() || isQuitting) {
         return;
       }
@@ -329,6 +336,7 @@ if (gotLock) {
   });
 
   app.on('window-all-closed', () => {
+    serverHandle?.lockVault();
     if (process.platform !== 'darwin') {
       app.quit();
     }
@@ -350,6 +358,7 @@ if (gotLock) {
     }
 
     try {
+      serverHandle.lockVault();
       await serverHandle.close();
     } catch (err) {
       console.error('Error closing embedded server:', err);

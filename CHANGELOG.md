@@ -8,8 +8,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-12-03
+
+### Security
+- **Master-Password Vault Mode (No Plaintext `encryption.key`)**: Wrapped the 32-byte AES-256-GCM database encryption key (DEK) with a `scrypt`-derived key (`N=32768`, `r=8`, `p=1`) from the login password so the DEK only resides in RAM while unlocked, encrypted connection `endpoint` and `bucket` fields (`enc:v1:`), and automatically migrated and securely wiped legacy `encryption.key` files on first login.
+- **Auto-Lock on Sleep, Window Close, Logout, & Quit**: Immediately zeroized the in-memory DEK and cleared SQLite sessions on system sleep (`powerMonitor.on('suspend')`), macOS window close (`window-all-closed`), logout, and app quit, with automatic client state clearing and a sleep-lock notice on the login screen.
+- **SQLite & Ephemeral Session Hardening**: Enabled `PRAGMA secure_delete = ON`, tightened `DATA_DIR` (`0o700`) and SQLite file (`0o600`) permissions, switched desktop sessions to an ephemeral per-launch in-memory `session_secret`, and truncated WAL on desktop shutdown.
+
 ### Fixed
 - **Desktop Startup `ERR_ABORTED (-3)` Race Condition**: Waited for the initial inline splash screen (`data:text/html`) to settle before navigating to the embedded local server URL in `apps/desktop/src/main.ts`, handled splash load rejections safely, and added an automatic retry guard for transient `ERR_ABORTED` (`-3`) navigation aborts.
+- **Vault Unlock Concurrency & `VAULT_LOCKED` Propagation**: Added `vaultEpoch` cancellation and serialized `unlockVault()` queueing in `apps/server/src/services/crypto.ts` so locking during an in-flight `scrypt` unlock immediately discards the key, and returned `401 VAULT_LOCKED` across connection and auth routes.
 
 ## [0.2.2] - 2026-12-02
 

@@ -1,18 +1,20 @@
 import { useState } from 'react';
-import { Eye, EyeOff, AlertCircle, ArrowRight, Check } from 'lucide-react';
+import { Eye, EyeOff, AlertCircle, ArrowRight, Check, Lock } from 'lucide-react';
 import * as api from '../api';
 
 interface LoginPageProps {
   onLogin: () => void;
+  lockedReason?: 'sleep' | null;
 }
 
-export function LoginPage({ onLogin }: LoginPageProps) {
+export function LoginPage({ onLogin, lockedReason = null }: LoginPageProps) {
   const [password, setPassword] = useState('');
   const [rememberMe, setRememberMe] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [showForgot, setShowForgot] = useState(false);
+  const isDesktop = Boolean(window.s3FinderDesktop?.isDesktop);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -51,11 +53,23 @@ export function LoginPage({ onLogin }: LoginPageProps) {
 
         {/* Card */}
         <div className="bg-background-secondary border border-border rounded-lg p-4 sm:p-5">
+          {!showForgot && lockedReason === 'sleep' && (
+            <div className="mb-3 p-3 rounded-md bg-accent-purple/10 border border-accent-purple/25 text-foreground text-xs flex items-center gap-2">
+              <Lock className="w-4 h-4 text-accent-purple flex-shrink-0" aria-hidden="true" />
+              <span>Locked automatically after sleep — enter your password to unlock.</span>
+            </div>
+          )}
           {showForgot ? (
             <div className="space-y-4">
-              <p className="text-sm text-foreground-secondary leading-relaxed">
-                Your password was set via the <code className="text-xs bg-background-tertiary px-1.5 py-0.5 rounded font-mono">APP_PASSWORD</code> environment variable or the setup wizard. To reset it, set <code className="text-xs bg-background-tertiary px-1.5 py-0.5 rounded font-mono">APP_PASSWORD</code> and restart the server.
-              </p>
+              {isDesktop ? (
+                <p className="text-sm text-foreground-secondary leading-relaxed">
+                  Your local vault encrypts saved S3 credentials using this master password, so it cannot be recovered without it. To reset the app, close S3 Finder and delete the local <code className="text-xs bg-background-tertiary px-1.5 py-0.5 rounded font-mono">S3 Finder/data</code> folder, then reopen to set a new password and re-add your connections.
+                </p>
+              ) : (
+                <p className="text-sm text-foreground-secondary leading-relaxed">
+                  Your password was set via the <code className="text-xs bg-background-tertiary px-1.5 py-0.5 rounded font-mono">APP_PASSWORD</code> environment variable or the setup wizard. To reset it, set <code className="text-xs bg-background-tertiary px-1.5 py-0.5 rounded font-mono">APP_PASSWORD</code> and restart the server.
+                </p>
+              )}
               <button
                 onClick={() => setShowForgot(false)}
                 className="w-full py-3 px-4 rounded-md bg-accent-purple text-white hover:brightness-110 transition-all text-sm font-medium"
@@ -92,25 +106,27 @@ export function LoginPage({ onLogin }: LoginPageProps) {
                 </div>
               </div>
 
-              <label className="flex items-center gap-3 cursor-pointer group py-1">
-                <span
-                  className={`w-5 h-5 rounded-full border flex items-center justify-center transition-all ${rememberMe
-                      ? 'bg-accent-purple border-accent-purple'
-                      : 'border-border bg-transparent group-hover:border-border-hover'
-                    }`}
-                  aria-hidden="true"
-                >
-                  {rememberMe && <Check className="w-3 h-3 text-white" aria-hidden="true" />}
-                </span>
-                <input
-                  type="checkbox"
-                  checked={rememberMe}
-                  onChange={(e) => setRememberMe(e.target.checked)}
-                  className="sr-only"
-                  aria-label="Remember me for 7 days"
-                />
-                <span className="text-sm text-foreground-secondary group-hover:text-foreground transition-colors">Remember me</span>
-              </label>
+              {!isDesktop && (
+                <label className="flex items-center gap-3 cursor-pointer group py-1">
+                  <span
+                    className={`w-5 h-5 rounded-full border flex items-center justify-center transition-all ${rememberMe
+                        ? 'bg-accent-purple border-accent-purple'
+                        : 'border-border bg-transparent group-hover:border-border-hover'
+                      }`}
+                    aria-hidden="true"
+                  >
+                    {rememberMe && <Check className="w-3 h-3 text-white" aria-hidden="true" />}
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={rememberMe}
+                    onChange={(e) => setRememberMe(e.target.checked)}
+                    className="sr-only"
+                    aria-label="Remember me for 7 days"
+                  />
+                  <span className="text-sm text-foreground-secondary group-hover:text-foreground transition-colors">Remember me</span>
+                </label>
+              )}
 
               {error && (
                 <div id="login-error" className="p-3 rounded-md bg-accent-red/10 border border-accent-red/20 text-accent-red text-sm flex items-center gap-2" role="alert">

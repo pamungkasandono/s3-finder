@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express';
 import * as s3 from '../services/s3.js';
 import { connections } from '../services/db.js';
+import { decryptOptionalField } from '../services/crypto.js';
 import { isValidBucketName } from '../utils/validation.js';
 
 const router = Router();
@@ -16,9 +17,10 @@ function getS3ErrorDetails(error: any): { message: string; s3Code?: string; stat
 router.get('/', async (req: Request, res: Response) => {
   try {
     const active = connections.getActive();
-    if (active?.bucket) {
+    const pinnedBucket = decryptOptionalField(active?.bucket ?? null);
+    if (pinnedBucket) {
       // Single-bucket connection (e.g., GCS): don't call ListBuckets (provider may reject it).
-      return res.json({ buckets: [{ name: active.bucket, creationDate: null }] });
+      return res.json({ buckets: [{ name: pinnedBucket, creationDate: null }] });
     }
     const buckets = await s3.listBuckets();
     res.json({ buckets });
@@ -36,7 +38,7 @@ router.get('/', async (req: Request, res: Response) => {
 router.post('/', async (req: Request, res: Response) => {
   try {
     const active = connections.getActive();
-    if (active?.bucket) {
+    if (decryptOptionalField(active?.bucket ?? null)) {
       return res.status(403).json({ error: 'Creating buckets is disabled for single-bucket connections. Unpin the connection to manage buckets.' });
     }
 
@@ -64,7 +66,7 @@ router.post('/', async (req: Request, res: Response) => {
 
 router.delete('/:name', async (req: Request, res: Response) => {
   try {
-    if (connections.getActive()?.bucket) {
+    if (decryptOptionalField(connections.getActive()?.bucket ?? null)) {
       return res.status(403).json({ error: 'Deleting buckets is disabled for single-bucket connections. Unpin the connection to manage buckets.' });
     }
 

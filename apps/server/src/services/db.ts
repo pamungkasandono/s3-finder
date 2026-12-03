@@ -11,9 +11,14 @@ const DB_PATH = path.join(DATA_DIR, 's3finder.db');
 // SQLITE_CANTOPEN -- fail fast with an actionable message instead.
 try {
   if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
   }
   fs.accessSync(DATA_DIR, fs.constants.W_OK);
+  try {
+    fs.chmodSync(DATA_DIR, 0o700);
+  } catch {
+    // Ignore on filesystems without POSIX permission bits (e.g. Windows)
+  }
 } catch (err: any) {
   const uid = typeof process.getuid === 'function' ? process.getuid() : 'unknown';
   console.error(
@@ -27,6 +32,13 @@ try {
 }
 
 const db = new DatabaseSync(DB_PATH);
+try {
+  fs.chmodSync(DB_PATH, 0o600);
+} catch {
+  // Ignore on filesystems without POSIX permission bits (e.g. Windows)
+}
+// Overwrite freed pages with zeros so deleted connections/sessions don't linger on disk.
+db.exec('PRAGMA secure_delete = ON');
 // WAL mode lets readers and writers operate concurrently -- without it, the express
 // request handlers would block each other on every DB access.
 db.exec('PRAGMA journal_mode = WAL');
@@ -158,6 +170,7 @@ const connUpdate = db.prepare(`
   UPDATE connections SET name = ?, endpoint = ?, region = ?, access_key_enc = ?, secret_key_enc = ?, force_path_style = ?, bucket = ?
   WHERE id = ?
 `);
+const connUpdateEncryptedFields = db.prepare('UPDATE connections SET endpoint = ?, bucket = ? WHERE id = ?');
 const connDelete = db.prepare('DELETE FROM connections WHERE id = ?');
 const connClearActive = db.prepare('UPDATE connections SET is_active = 0');
 const connSetActiveById = db.prepare('UPDATE connections SET is_active = 1 WHERE id = ?');
@@ -178,6 +191,10 @@ export const connections = {
 
   update: (name: string, endpoint: string, region: string, accessKeyEnc: string, secretKeyEnc: string, forcePathStyle: number, bucket: string | null, id: number) => {
     return connUpdate.run(name, endpoint, region, accessKeyEnc, secretKeyEnc, forcePathStyle, bucket, id);
+  },
+
+  updateEncryptedFields: (id: number, endpoint: string, bucket: string | null) => {
+    return connUpdateEncryptedFields.run(endpoint, bucket, id);
   },
 
   delete: (id: number) => connDelete.run(id),
@@ -243,9 +260,27 @@ const cleanupTimer = setInterval(() => {
 }, 3600000);
 cleanupTimer.unref();
 
+const clearAllSessionsStmt = db.prepare('DELETE FROM sessions');
+
+export function clearAllSessions(): void {
+  try {
+    clearAllSessionsStmt.run();
+  } catch {
+    // Ignore errors during teardown if DB is already closed
+  }
+}
+
 export function closeDb(): void {
   clearInterval(cleanupTimer);
   try {
+    if (process.env.DESKTOP_MODE === 'true') {
+      clearAllSessions();
+      try {
+        db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+      } catch {
+        // Ignore checkpoint errors during shutdown
+      }
+    }
     db.close();
   } catch {
     // Ignore errors when closing during shutdown

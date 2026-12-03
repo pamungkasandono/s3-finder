@@ -17,7 +17,7 @@ import {
 } from '@aws-sdk/client-s3';
 import fs from 'fs';
 import { connections } from './db.js';
-import { unpackAndDecrypt } from './crypto.js';
+import { decryptField, unpackAndDecrypt } from './crypto.js';
 import { attachDeleteObjectsMd5Middleware } from '../utils/s3Middleware.js';
 import type { BucketInfo, ObjectInfo, ObjectMetadata } from '../types/index.js';
 
@@ -65,12 +65,13 @@ function getS3Client(configOverride?: S3ConnectionConfig): S3Client {
     throw new Error('No active S3 connection. Please add and activate a connection.');
   }
 
-  // Decrypt credentials
+  // Decrypt credentials and endpoint
   const accessKey = unpackAndDecrypt(active.access_key_enc);
   const secretKey = unpackAndDecrypt(active.secret_key_enc);
+  const endpoint = decryptField(active.endpoint);
 
   return attachDeleteObjectsMd5Middleware(new S3Client({
-    endpoint: active.endpoint,
+    endpoint,
     region: active.region || 'us-east-1',
     credentials: {
       accessKeyId: accessKey,

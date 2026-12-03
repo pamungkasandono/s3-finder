@@ -15,4 +15,11 @@ contextBridge.exposeInMainWorld('s3FinderDesktop', {
       return () => ipcRenderer.removeListener('updater:state-changed', listener);
     },
   },
+  vault: {
+    onLocked: (callback) => {
+      const listener = (_event, payload) => callback(payload);
+      ipcRenderer.on('vault:locked', listener);
+      return () => ipcRenderer.removeListener('vault:locked', listener);
+    },
+  },
 });

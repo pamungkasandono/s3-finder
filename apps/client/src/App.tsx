@@ -39,6 +39,12 @@ export default function App() {
   const [authenticated, setAuthenticated] = useState<boolean | null>(null);
   const [configured, setConfigured] = useState<boolean | null>(null);
   const [checkingAuth, setCheckingAuth] = useState(true);
+  const [lockReason, setLockReason] = useState<'sleep' | null>(null);
+  const authenticatedRef = useRef(false);
+
+  useEffect(() => {
+    authenticatedRef.current = authenticated === true;
+  }, [authenticated]);
 
   // Connection state
   const [connections, setConnections] = useState<Connection[]>([]);
@@ -187,7 +193,43 @@ export default function App() {
     }
   }
 
+  const clearSensitiveState = useCallback(() => {
+    searchAbortRef.current?.();
+    searchAbortRef.current = null;
+    cancelLoadAllRef.current = true;
+    setAuthenticated(false);
+    setBuckets([]);
+    setSelectedBucket(null);
+    setObjects([]);
+    setCurrentPath('');
+    setActiveConnection(null);
+    setConnections([]);
+    setSearchResults(null);
+    setSearchQuery('');
+    setInspectedObject(null);
+    setPreviewObject(null);
+    setBatchPreviewObjects([]);
+    setShowConnectionManager(false);
+  }, []);
+
+  useEffect(() => {
+    const unsubVault = window.s3FinderDesktop?.vault?.onLocked((payload) => {
+      if (payload?.reason === 'sleep' && authenticatedRef.current) {
+        setLockReason('sleep');
+      }
+      clearSensitiveState();
+    });
+    const unsubUnauthorized = api.onUnauthorized(() => {
+      clearSensitiveState();
+    });
+    return () => {
+      unsubVault?.();
+      unsubUnauthorized();
+    };
+  }, [clearSensitiveState]);
+
   function handleLogin() {
+    setLockReason(null);
     setAuthenticated(true);
     loadActiveConnection();
   }
@@ -195,11 +237,8 @@ export default function App() {
   async function handleLogout() {
     try {
       await api.logout();
-      setAuthenticated(false);
-      setBuckets([]);
-      setSelectedBucket(null);
-      setObjects([]);
-      setActiveConnection(null);
+      setLockReason(null);
+      clearSensitiveState();
     } catch (err: any) {
       showToastMsg('Logout failed', 'error');
     }
@@ -1171,7 +1210,7 @@ export default function App() {
 
   // Not authenticated - show login
   if (!authenticated) {
-    return <Suspense fallback={null}><LoginPage onLogin={handleLogin} /></Suspense>;
+    return <Suspense fallback={null}><LoginPage onLogin={handleLogin} lockedReason={lockReason} /></Suspense>;
   }
 
   // Authenticated - show app

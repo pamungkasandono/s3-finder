@@ -1,10 +1,21 @@
 import { Router, Request, Response } from 'express';
 import { connections, ConnectionRecord } from '../services/db.js';
-import { encryptAndPack, unpackAndDecrypt } from '../services/crypto.js';
+import { decryptField, decryptOptionalField, encryptAndPack, encryptField, unpackAndDecrypt } from '../services/crypto.js';
 import { listBuckets, testBucketAccess, S3ConnectionConfig } from '../services/s3.js';
 import { isValidBucketName, isValidRegion } from '../utils/validation.js';
 
 const router = Router();
+
+function sendIfVaultLocked(res: Response, err: any): boolean {
+  if (err?.code === 'VAULT_LOCKED') {
+    res.status(401).json({
+      error: err.message || 'Vault is locked. Please log in again.',
+      code: 'VAULT_LOCKED',
+    });
+    return true;
+  }
+  return false;
+}
 
 const INVALID_REGION_MSG = 'Invalid region. Use letters, numbers, dots, and hyphens (max 64 chars).';
 
@@ -51,15 +62,16 @@ router.get('/', (req: Request, res: Response) => {
     const sanitized = rows.map(row => ({
       id: row.id,
       name: row.name,
-      endpoint: row.endpoint,
+      endpoint: decryptField(row.endpoint),
       region: row.region,
       forcePathStyle: !!row.force_path_style,
       isActive: !!row.is_active,
       createdAt: row.created_at,
-      bucket: row.bucket || null,
+      bucket: decryptOptionalField(row.bucket) || null,
     }));
     res.json({ connections: sanitized });
   } catch (err: any) {
+    if (sendIfVaultLocked(res, err)) return;
     console.error('Error listing connections:', err);
     res.status(500).json({ error: 'Failed to list connections' });
   }
@@ -77,13 +89,14 @@ router.get('/active', (req: Request, res: Response) => {
       active: {
         id: row.id,
         name: row.name,
-        endpoint: row.endpoint,
+        endpoint: decryptField(row.endpoint),
         region: row.region,
         forcePathStyle: !!row.force_path_style,
-        bucket: row.bucket || null,
+        bucket: decryptOptionalField(row.bucket) || null,
       },
     });
   } catch (err: any) {
+    if (sendIfVaultLocked(res, err)) return;
     console.error('Error getting active connection:', err);
     res.status(500).json({ error: 'Failed to get active connection' });
   }
@@ -153,23 +166,26 @@ router.post('/', async (req: Request, res: Response) => {
       }
     }
 
-    // Credentials are AES-256-GCM encrypted before touching the DB -- even if the
-    // SQLite file is exfiltrated, keys are useless without the encryption.key file.
+    // Credentials (and in desktop vault mode, endpoint/bucket) are AES-256-GCM
+    // encrypted before touching the DB so an exfiltrated DB file cannot be read offline.
     const accessKeyEnc = encryptAndPack(finalAccessKey);
     const secretKeyEnc = encryptAndPack(finalSecretKey);
+    const endpointEnc = encryptField(endpoint);
+    const bucketEnc = bucket ? encryptField(bucket) : null;
 
     const result = connections.create(
       name,
-      endpoint,
+      endpointEnc,
       region || 'us-east-1',
       accessKeyEnc,
       secretKeyEnc,
       forcePathStyle ? 1 : 0,
-      bucket
+      bucketEnc
     );
 
     res.json({ success: true, id: Number(result.lastInsertRowid), testPassed, testError });
   } catch (err: any) {
+    if (sendIfVaultLocked(res, err)) return;
     if (err.message?.includes('UNIQUE constraint')) {
       res.status(400).json({ error: 'Connection name already exists' });
       return;
@@ -198,8 +214,10 @@ router.put('/:id', async (req: Request, res: Response) => {
       return;
     }
 
+    const existingEndpoint = decryptField(existing.endpoint);
+    const existingBucket = decryptOptionalField(existing.bucket);
     const effectivePathStyle = forcePathStyle ?? !!existing.force_path_style;
-    const finalBucket = bucket !== undefined ? bucket : existing.bucket;
+    const finalBucket = bucket !== undefined ? bucket : existingBucket;
     if (finalBucket && !isValidBucketName(finalBucket, { pathStyle: effectivePathStyle })) {
       res.status(400).json({ error: invalidBucketMsg(effectivePathStyle) });
       return;
@@ -211,7 +229,7 @@ router.put('/:id', async (req: Request, res: Response) => {
 
     // Test connection
     const config: S3ConnectionConfig = {
-      endpoint: endpoint || existing.endpoint,
+      endpoint: endpoint || existingEndpoint,
       accessKey: finalAccessKey,
       secretKey: finalSecretKey,
       region: region || existing.region,
@@ -221,9 +239,8 @@ router.put('/:id', async (req: Request, res: Response) => {
     let testPassed = false;
     let testError: string | undefined;
     try {
-      const testBucket = bucket !== undefined ? bucket : existing.bucket;
-      if (testBucket) {
-        await testBucketAccess(config, testBucket);
+      if (finalBucket) {
+        await testBucketAccess(config, finalBucket);
       } else {
         await listBuckets(config);
       }
@@ -235,23 +252,26 @@ router.put('/:id', async (req: Request, res: Response) => {
       }
     }
 
-    // Encrypt credentials
+    // Encrypt credentials and vault-protected connection metadata
     const accessKeyEnc = encryptAndPack(finalAccessKey);
     const secretKeyEnc = encryptAndPack(finalSecretKey);
+    const endpointEnc = encryptField(endpoint || existingEndpoint);
+    const bucketEnc = finalBucket ? encryptField(finalBucket) : null;
 
     connections.update(
       name || existing.name,
-      endpoint || existing.endpoint,
+      endpointEnc,
       region || existing.region,
       accessKeyEnc,
       secretKeyEnc,
       (forcePathStyle ?? !!existing.force_path_style) ? 1 : 0,
-      bucket !== undefined ? bucket : existing.bucket,
+      bucketEnc,
       id
     );
 
     res.json({ success: true, testPassed, testError });
   } catch (err: any) {
+    if (sendIfVaultLocked(res, err)) return;
     if (err.message?.includes('UNIQUE constraint')) {
       res.status(400).json({ error: 'Connection name already exists' });
       return;
@@ -363,6 +383,7 @@ router.post('/test', async (req: Request, res: Response) => {
       res.json({ success: true, bucketCount: buckets.length });
     }
   } catch (err: any) {
+    if (sendIfVaultLocked(res, err)) return;
     res.status(400).json({ error: `Connection failed: ${err.message}` });
   }
 });

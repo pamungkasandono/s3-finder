@@ -8,7 +8,8 @@ import fs from 'fs';
 import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 
-import { SQLiteStore, preferences, closeDb } from './services/db.js';
+import { SQLiteStore, preferences, closeDb, clearAllSessions } from './services/db.js';
+import { lockVault } from './services/crypto.js';
 import { requireAuth, authReady } from './middleware/auth.js';
 import { parseTrustProxy } from './utils/security.js';
 import authRouter from './routes/auth.js';
@@ -59,20 +60,23 @@ app.use((req, res, next) => {
   next();
 });
 
-// Session secret priority: DB (persisted during setup wizard or desktop first run) > env var > random.
-// DB takes precedence so the choice survives restarts even without env vars.
-let sessionSecret = preferences.get('session_secret') || process.env.SESSION_SECRET;
-
-if (!sessionSecret) {
+// Session secret priority:
+// - Desktop mode: strictly ephemeral per-launch in RAM so no session token survives restart or disk theft.
+// - Server/Docker mode: DB (setup wizard) > env var > random fallback.
+let sessionSecret: string | undefined;
+if (process.env.DESKTOP_MODE === 'true') {
   sessionSecret = crypto.randomBytes(32).toString('hex');
-  if (process.env.DESKTOP_MODE === 'true') {
-    preferences.set('session_secret', sessionSecret);
-    console.log('Desktop mode: Auto-generated and persisted session secret');
-  } else {
-    console.warn('WARNING: SESSION_SECRET not set, generating random secret. Sessions will invalidate on restart.');
-  }
+  preferences.delete('session_secret');
+  clearAllSessions();
+  console.log('Desktop mode: Ephemeral session secret generated');
 } else {
-  console.log('Using configured session secret');
+  sessionSecret = preferences.get('session_secret') || process.env.SESSION_SECRET;
+  if (!sessionSecret) {
+    sessionSecret = crypto.randomBytes(32).toString('hex');
+    console.warn('WARNING: SESSION_SECRET not set, generating random secret. Sessions will invalidate on restart.');
+  } else {
+    console.log('Using configured session secret');
+  }
 }
 
 app.use(session({
@@ -109,6 +113,15 @@ app.use('/api/connections', requireAuth, connectionsRouter);
 
 // Global Error Handler
 app.use((err: any, req: express.Request, res: express.Response, next: express.NextFunction) => {
+  if (err?.code === 'VAULT_LOCKED') {
+    if (!res.headersSent) {
+      res.status(401).json({
+        error: err.message || 'Vault is locked. Please log in again.',
+        code: 'VAULT_LOCKED',
+      });
+    }
+    return;
+  }
   console.error('Unhandled Server Error:', err);
   if (!res.headersSent) {
     // Don't expose error details in production
@@ -139,6 +152,7 @@ export interface ServerHandle {
   server: http.Server;
   port: number;
   host: string;
+  lockVault: () => void;
   close: () => Promise<void>;
 }
 
@@ -198,11 +212,18 @@ export async function startServer(options?: {
   console.log(`S3 Finder running on http://${displayHost}:${actualPort}`);
   console.log(`Environment: ${process.env.NODE_ENV || 'development'}`);
 
+  const lockActiveVault = () => {
+    lockVault();
+    clearAllSessions();
+  };
+
   return {
     server,
     port: actualPort,
     host: displayHost,
+    lockVault: lockActiveVault,
     close: async () => {
+      lockActiveVault();
       await new Promise<void>((resolve) => {
         let settled = false;
         const finish = () => {

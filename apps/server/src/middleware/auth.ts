@@ -1,6 +1,13 @@
 import { Request, Response, NextFunction } from 'express';
 import crypto from 'crypto';
-import { rateLimits, preferences } from '../services/db.js';
+import { rateLimits, preferences, clearAllSessions } from '../services/db.js';
+import {
+  initializeVault,
+  isVaultMode,
+  isVaultUnlocked,
+  lockVault,
+  unlockVault,
+} from '../services/crypto.js';
 
 const SCRYPT_N = 16384;
 const SCRYPT_R = 8;
@@ -196,6 +203,7 @@ export function isSetupMode() {
 export async function setAdminPassword(password: string) {
   passwordHash = await hashPassword(password);
   preferences.set('admin_password', passwordHash);
+  await initializeVault(password);
   setupMode = false;
   console.log('Auth: Admin password set successfully');
 }
@@ -240,28 +248,47 @@ export async function login(req: Request, res: Response): Promise<void> {
       return;
     }
 
-    // Success - reset rate limit and create session
+    // Success - unlock vault (in desktop mode) before establishing session
+    await unlockVault(password);
+    if (!isVaultUnlocked()) {
+      res.status(401).json({
+        error: 'Vault is locked. Please log in again.',
+        code: 'VAULT_LOCKED',
+      });
+      return;
+    }
     resetAttempts(ip);
 
     req.session.authenticated = true;
     req.session.loginTime = Date.now();
 
-    // "Remember me" gets 7 days; default gets 1 day. We override the session-level
-    // default (also 1 day) here so the cookie lifetime matches user intent.
-    if (rememberMe) {
+    // In desktop vault mode, sessions never outlive a day or survive app restart.
+    // Outside vault mode, "Remember me" gets 7 days; default gets 1 day.
+    if (!isVaultMode() && rememberMe) {
       req.session.cookie.maxAge = 7 * 24 * 60 * 60 * 1000; // 7 days
     } else {
       req.session.cookie.maxAge = 24 * 60 * 60 * 1000; // 1 day
     }
 
     res.json({ success: true });
-  } catch (err) {
+  } catch (err: any) {
+    if (err?.code === 'VAULT_LOCKED') {
+      res.status(401).json({
+        error: err.message || 'Vault is locked. Please log in again.',
+        code: 'VAULT_LOCKED',
+      });
+      return;
+    }
     console.error('Login error:', err);
     res.status(500).json({ error: 'Internal error' });
   }
 }
 
 export function logout(req: Request, res: Response): void {
+  lockVault();
+  if (isVaultMode()) {
+    clearAllSessions();
+  }
   req.session.destroy((err) => {
     if (err) {
       res.status(500).json({ error: 'Logout failed' });
@@ -273,18 +300,30 @@ export function logout(req: Request, res: Response): void {
 }
 
 export function requireAuth(req: Request, res: Response, next: NextFunction): void {
-  if (req.session?.authenticated) {
+  if (req.session?.authenticated && isVaultUnlocked()) {
     next();
-  } else {
-    res.status(401).json({ error: 'Authentication required' });
+    return;
   }
+
+  if (req.session?.authenticated && !isVaultUnlocked()) {
+    req.session.destroy(() => {});
+    res.clearCookie('sid');
+    res.status(401).json({
+      error: 'Vault is locked. Please log in again.',
+      code: 'VAULT_LOCKED',
+    });
+    return;
+  }
+
+  res.status(401).json({ error: 'Authentication required' });
 }
 
 export function getAuthStatus(req: Request, res: Response): void {
   res.json({
-    authenticated: !!req.session?.authenticated,
+    authenticated: Boolean(req.session?.authenticated && isVaultUnlocked()),
     loginTime: req.session?.loginTime || null,
     configured: !setupMode,
+    vaultMode: isVaultMode(),
   });
 }
 

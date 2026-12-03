@@ -77,12 +77,17 @@ export interface DesktopUpdaterAPI {
   onStateChange: (callback: (state: DesktopUpdateState) => void) => () => void;
 }
 
+export interface DesktopVaultAPI {
+  onLocked: (callback: (payload: { reason: 'sleep' | string }) => void) => () => void;
+}
+
 declare global {
   interface Window {
     s3FinderDesktop?: {
       isDesktop: boolean;
       platform: string;
       updater?: DesktopUpdaterAPI;
+      vault?: DesktopVaultAPI;
     };
   }
 }
