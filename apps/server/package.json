@@ -1,6 +1,6 @@
 {
   "name": "s3-finder-server",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "description": "Secure S3 Finder Backend",
   "type": "module",
   "main": "dist/index.js",

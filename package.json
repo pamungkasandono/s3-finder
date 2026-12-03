@@ -1,6 +1,6 @@
 {
   "name": "s3-finder",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "description": "A secure, self-hosted web-based file manager for S3-compatible storage buckets",
   "private": true,
   "scripts": {
