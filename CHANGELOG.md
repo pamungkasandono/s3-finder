@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.2.7] - 2026-12-04
+
 ### Added
 - **Encrypted Connection Export & Import (`.s3finder`)**: Added encrypted connection backup/sharing (`scrypt` `N=32768, r=8, p=1` + `AES-256-GCM` with `s3finder-connections:v1` AAD) in `ConnectionManager` and `POST /api/connections/export` & `POST /api/connections/import`. Exporting requires re-verifying the master password (`verifyMasterPassword`, rate-limited, returns `403` without logging out) plus setting a strong file password (8+ chars with lowercase, uppercase, digit, and special character). Importing decrypts `.s3finder` files with the file password, validates fields/URLs, re-encrypts credentials under the recipient's vault DEK atomically inside a SQLite `BEGIN IMMEDIATE` transaction (`runInTransaction`), and supports `skip`, `rename`, or `overwrite` conflict handling.
 - **Resilient Batch Upload with Progress & Cancel**: Added sequential client-side batch chunking (up to 20 files or 25 MB per HTTP batch, upfront 500 MB per-file validation) with `UploadProgress` file/batch counters and a `Cancel` button, backed by a bounded server worker pool (`UPLOAD_FILE_CONCURRENCY = 5`, automatically dropping to `1` for large files/batches), `AbortSignal` disconnect propagation with multipart orphan cleanup, per-file partial failure isolation, clean Multer `413`/`400` responses, and `O(N)` duplicate filename conflict resolution (`uniqueName.ts`).
