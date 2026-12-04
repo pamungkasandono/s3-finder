@@ -285,6 +285,49 @@ export async function disconnectConnection(): Promise<void> {
   await handleResponse(res);
 }
 
+export type ImportConflictStrategy = 'skip' | 'rename' | 'overwrite';
+
+export interface ExportConnectionsResult {
+  filename: string;
+  count: number;
+  content: string;
+}
+
+export interface ImportConnectionsResult {
+  success: boolean;
+  total: number;
+  imported: number;
+  updated: number;
+  skipped: number;
+  failed: Array<{ name: string; reason: string }>;
+}
+
+export async function exportConnections(
+  masterPassword: string,
+  filePassword: string,
+  connectionIds?: number[]
+): Promise<ExportConnectionsResult> {
+  const res = await fetchWithTimeout(`${API_BASE}/connections/export`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ masterPassword, filePassword, connectionIds }),
+  });
+  return handleResponse<ExportConnectionsResult>(res);
+}
+
+export async function importConnections(
+  fileContent: string,
+  filePassword: string,
+  conflictStrategy: ImportConflictStrategy = 'skip'
+): Promise<ImportConnectionsResult> {
+  const res = await fetchWithTimeout(`${API_BASE}/connections/import`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ fileContent, filePassword, conflictStrategy }),
+  });
+  return handleResponse<ImportConnectionsResult>(res);
+}
+
 export async function testConnection(config: Omit<ConnectionConfig, 'name'>): Promise<{ bucketCount: number }> {
   const res = await fetchWithTimeout(`${API_BASE}/connections/test`, {
     method: 'POST',

@@ -365,6 +365,40 @@ export function resetVault(req: Request, res: Response): void {
   }
 }
 
+export async function verifyMasterPassword(
+  req: Request,
+  masterPassword: unknown
+): Promise<{ ok: true } | { ok: false; status: number; error: string; retryAfter?: number }> {
+  if (setupMode || !passwordHash) {
+    return { ok: false, status: 400, error: 'Master password is not configured' };
+  }
+
+  const ip = getClientIp(req);
+  const rateCheck = checkRateLimit(ip);
+  if (!rateCheck.allowed) {
+    return {
+      ok: false,
+      status: 429,
+      error: 'Too many verification attempts. Please try again later.',
+      retryAfter: rateCheck.retryAfter,
+    };
+  }
+
+  if (typeof masterPassword !== 'string' || !masterPassword) {
+    recordAttempt(ip);
+    return { ok: false, status: 400, error: 'Master password is required' };
+  }
+
+  const valid = await verifyPassword(passwordHash, masterPassword);
+  if (!valid) {
+    recordAttempt(ip);
+    return { ok: false, status: 403, error: 'Invalid master password' };
+  }
+
+  resetAttempts(ip);
+  return { ok: true };
+}
+
 // Extend express-session types
 declare module 'express-session' {
   interface SessionData {

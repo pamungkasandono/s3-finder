@@ -1,7 +1,7 @@
-import { useState, useEffect, useCallback } from 'react';
-import { Plus, Trash2, Check, Server, ChevronDown, AlertCircle, RefreshCw, ChevronRight, Pencil, Copy } from 'lucide-react';
+import { useState, useEffect, useCallback, useRef } from 'react';
+import { Plus, Trash2, Check, Server, ChevronDown, AlertCircle, RefreshCw, ChevronRight, Pencil, Copy, Download, Upload, Eye, EyeOff, Lock, X } from 'lucide-react';
 import * as api from '../api';
-import type { Connection, ConnectionConfig } from '../api';
+import type { Connection, ConnectionConfig, ImportConflictStrategy } from '../api';
 import { Modal } from './Modal';
 import { useEscapeKey } from '../hooks/useEscapeKey';
 
@@ -171,7 +171,8 @@ export function ConnectionManager({ isOpen, onClose, onConnectionChange }: Conne
   const [connections, setConnections] = useState<Connection[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [view, setView] = useState<'list' | 'form'>('list');
+  const [transferSuccess, setTransferSuccess] = useState<string | null>(null);
+  const [view, setView] = useState<'list' | 'form' | 'export' | 'import'>('list');
   const [editingId, setEditingId] = useState<number | null>(null);
   const [copyFrom, setCopyFrom] = useState<{ id: number; name: string } | null>(null);
   const [saving, setSaving] = useState(false);
@@ -182,6 +183,27 @@ export function ConnectionManager({ isOpen, onClose, onConnectionChange }: Conne
   const [bucketTouched, setBucketTouched] = useState(false);
   const [customRegion, setCustomRegion] = useState(false);
   const [regionTouched, setRegionTouched] = useState(false);
+
+  // Export state
+  const [selectedExportIds, setSelectedExportIds] = useState<Set<number>>(new Set());
+  const [exportMasterPassword, setExportMasterPassword] = useState('');
+  const [exportFilePassword, setExportFilePassword] = useState('');
+  const [exportConfirmPassword, setExportConfirmPassword] = useState('');
+  const [showExportMaster, setShowExportMaster] = useState(false);
+  const [showExportFilePw, setShowExportFilePw] = useState(false);
+  const [showExportConfirmPw, setShowExportConfirmPw] = useState(false);
+  const [exporting, setExporting] = useState(false);
+
+  // Import state
+  const importFileInputRef = useRef<HTMLInputElement>(null);
+  const importReadTokenRef = useRef(0);
+  const isOpenRef = useRef(isOpen);
+  const [importFileName, setImportFileName] = useState('');
+  const [importFileContent, setImportFileContent] = useState('');
+  const [importFilePassword, setImportFilePassword] = useState('');
+  const [showImportFilePw, setShowImportFilePw] = useState(false);
+  const [conflictStrategy, setConflictStrategy] = useState<ImportConflictStrategy>('skip');
+  const [importing, setImporting] = useState(false);
 
   // Form State
   const [selectedProvider, setSelectedProvider] = useState<string>('custom');
@@ -195,14 +217,39 @@ export function ConnectionManager({ isOpen, onClose, onConnectionChange }: Conne
     bucket: '',
   });
 
+  function resetTransferState() {
+    importReadTokenRef.current += 1;
+    setExportMasterPassword('');
+    setExportFilePassword('');
+    setExportConfirmPassword('');
+    setShowExportMaster(false);
+    setShowExportFilePw(false);
+    setShowExportConfirmPw(false);
+    setImportFileName('');
+    setImportFileContent('');
+    setImportFilePassword('');
+    setShowImportFilePw(false);
+    setConflictStrategy('skip');
+    if (importFileInputRef.current) {
+      importFileInputRef.current.value = '';
+    }
+  }
+
   useEffect(() => {
+    isOpenRef.current = isOpen;
     if (isOpen) {
       loadConnections();
       setView('list');
       setEditingId(null);
       setCopyFrom(null);
       setError(null);
+      setTransferSuccess(null);
       setTestResult(null); // Reset test result when modal opens
+      resetTransferState();
+    } else {
+      resetTransferState();
+      setError(null);
+      setTransferSuccess(null);
     }
   }, [isOpen]);
 
@@ -401,6 +448,157 @@ export function ConnectionManager({ isOpen, onClose, onConnectionChange }: Conne
     setView('form');
   }
 
+  function startExport() {
+    setError(null);
+    setTransferSuccess(null);
+    resetTransferState();
+    setSelectedExportIds(new Set(connections.map(c => c.id)));
+    setView('export');
+  }
+
+  function startImport() {
+    setError(null);
+    setTransferSuccess(null);
+    resetTransferState();
+    setView('import');
+  }
+
+  const exportFilePasswordRequirements = [
+    { label: 'At least 8 characters', valid: exportFilePassword.length >= 8 },
+    { label: 'Lowercase letter', valid: /[a-z]/.test(exportFilePassword) },
+    { label: 'Uppercase letter', valid: /[A-Z]/.test(exportFilePassword) },
+    { label: 'Number', valid: /[0-9]/.test(exportFilePassword) },
+    { label: 'Special character', valid: /[^a-zA-Z0-9]/.test(exportFilePassword) },
+  ];
+  const exportFilePasswordValid = exportFilePasswordRequirements.every(r => r.valid);
+  const exportPasswordsMatch = exportFilePassword.length > 0 && exportFilePassword === exportConfirmPassword;
+
+  async function handleExportSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (exporting) return;
+    setError(null);
+
+    if (selectedExportIds.size === 0) {
+      setError('Select at least one connection to export');
+      return;
+    }
+    if (!exportMasterPassword) {
+      setError('Master password is required');
+      return;
+    }
+    if (!exportFilePasswordValid) {
+      setError('File password does not meet all security requirements');
+      return;
+    }
+    if (!exportPasswordsMatch) {
+      setError('File passwords do not match');
+      return;
+    }
+
+    setExporting(true);
+    try {
+      const result = await api.exportConnections(
+        exportMasterPassword,
+        exportFilePassword,
+        Array.from(selectedExportIds)
+      );
+      const blob = new Blob([result.content], { type: 'application/octet-stream' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = result.filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+
+      if (!isOpenRef.current) return;
+      resetTransferState();
+      setView('list');
+      setTransferSuccess(`Exported ${result.count} ${result.count === 1 ? 'connection' : 'connections'} to ${result.filename}`);
+    } catch (err: any) {
+      if (isOpenRef.current) {
+        setError(err.message || 'Failed to export connections');
+      }
+    } finally {
+      setExporting(false);
+    }
+  }
+
+  async function handleImportFileChange(e: React.ChangeEvent<HTMLInputElement>) {
+    setError(null);
+    const input = e.target;
+    const file = input.files?.[0];
+    input.value = '';
+    const token = ++importReadTokenRef.current;
+
+    if (!file) {
+      setImportFileName('');
+      setImportFileContent('');
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setError('Selected file exceeds 5 MB limit');
+      setImportFileName('');
+      setImportFileContent('');
+      return;
+    }
+    try {
+      const text = await file.text();
+      if (token !== importReadTokenRef.current || !isOpenRef.current) return;
+      setImportFileName(file.name);
+      setImportFileContent(text);
+    } catch {
+      if (token !== importReadTokenRef.current || !isOpenRef.current) return;
+      setError('Failed to read selected file');
+      setImportFileName('');
+      setImportFileContent('');
+    }
+  }
+
+  async function handleImportSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (importing) return;
+    setError(null);
+
+    if (!importFileContent) {
+      setError('Select a .s3finder file to import');
+      return;
+    }
+    if (!importFilePassword) {
+      setError('File password is required');
+      return;
+    }
+
+    setImporting(true);
+    try {
+      const res = await api.importConnections(importFileContent, importFilePassword, conflictStrategy);
+      await loadConnections();
+      onConnectionChange();
+      if (!isOpenRef.current) return;
+      resetTransferState();
+      setView('list');
+
+      const parts = [
+        `${res.imported} imported`,
+        ...(res.updated > 0 ? [`${res.updated} updated`] : []),
+        ...(res.skipped > 0 ? [`${res.skipped} skipped`] : []),
+        ...(res.failed.length > 0 ? [`${res.failed.length} failed`] : []),
+      ];
+      setTransferSuccess(`Import complete: ${parts.join(', ')}.`);
+      if (res.failed.length > 0) {
+        const firstErr = res.failed[0];
+        setError(`Some connections could not be imported (e.g. "${firstErr.name}": ${firstErr.reason})`);
+      }
+    } catch (err: any) {
+      if (isOpenRef.current) {
+        setError(err.message || 'Failed to import connections');
+      }
+    } finally {
+      setImporting(false);
+    }
+  }
+
   return (
     <>
       {/* Delete Confirmation Overlay - Full screen */}
@@ -430,8 +628,40 @@ export function ConnectionManager({ isOpen, onClose, onConnectionChange }: Conne
         </div>
       )}
 
-      <Modal isOpen={isOpen} onClose={onClose} title="Connection Manager" size="lg">
+      <Modal
+        isOpen={isOpen}
+        onClose={() => {
+          if (!exporting && !importing) {
+            onClose();
+          }
+        }}
+        title={
+          view === 'export'
+            ? 'Export Connections'
+            : view === 'import'
+              ? 'Import Connections'
+              : 'Connection Manager'
+        }
+        size="lg"
+      >
         <div className="relative flex flex-col">
+
+          {transferSuccess && (
+            <div className="mb-4 p-3 bg-accent-green/15 border border-accent-green/25 rounded-md text-accent-green text-[13px] flex items-center justify-between gap-2 animate-fadeIn">
+              <div className="flex items-center gap-2 min-w-0">
+                <Check className="w-4 h-4 flex-shrink-0" />
+                <span className="truncate">{transferSuccess}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setTransferSuccess(null)}
+                className="text-accent-green/80 hover:text-accent-green flex-shrink-0"
+                aria-label="Dismiss message"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
 
           {error && (
             <div className="mb-4 p-3 bg-accent-red/15 rounded-md text-accent-red text-[13px] flex items-center gap-2 animate-fadeIn">
@@ -518,16 +748,324 @@ export function ConnectionManager({ isOpen, onClose, onConnectionChange }: Conne
                 )}
               </div>
 
-              {connections.length > 0 && (
+              {connections.length > 0 ? (
+                <div className="mt-3 space-y-2">
+                  <button
+                    onClick={() => { resetForm(); setView('form'); }}
+                    className="group w-full py-2.5 px-4 rounded-md border border-dashed border-border text-foreground-secondary hover:text-accent-purple hover:border-accent-purple hover:bg-accent-purple/5 transition-all flex items-center justify-center gap-2 text-sm font-medium"
+                  >
+                    <Plus className="w-4 h-4 group-hover:scale-110 transition-transform" />
+                    Add Connection
+                  </button>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={startImport}
+                      className="btn btn-secondary h-9 text-xs"
+                    >
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>Import (.s3finder)</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={startExport}
+                      className="btn btn-secondary h-9 text-xs"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>Export (.s3finder)</span>
+                    </button>
+                  </div>
+                </div>
+              ) : !loading && (
                 <button
-                  onClick={() => { resetForm(); setView('form'); }}
-                  className="group w-full mt-3 py-2.5 px-4 rounded-md border border-dashed border-border text-foreground-secondary hover:text-accent-purple hover:border-accent-purple hover:bg-accent-purple/5 transition-all flex items-center justify-center gap-2 text-sm font-medium"
+                  type="button"
+                  onClick={startImport}
+                  className="btn btn-secondary w-full mt-3 h-9 text-xs"
                 >
-                  <Plus className="w-4 h-4 group-hover:scale-110 transition-transform" />
-                  Add Connection
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>Import Connections (.s3finder)</span>
                 </button>
               )}
             </div>
+          ) : view === 'export' ? (
+            <form onSubmit={handleExportSubmit} className="space-y-3.5 animate-fadeIn">
+              <div className="p-3 rounded-md bg-accent-purple/10 border border-accent-purple/25 text-xs text-foreground-secondary flex items-start gap-2 leading-relaxed">
+                <Lock className="w-4 h-4 text-accent-purple flex-shrink-0 mt-0.5" aria-hidden="true" />
+                <span>
+                  Verify your <strong className="text-foreground font-medium">Master Password</strong> to unlock credentials, then set a separate <strong className="text-foreground font-medium">File Password</strong> to protect the <code className="font-mono text-foreground">.s3finder</code> file you share.
+                </span>
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs text-foreground-muted">
+                    Connections to export ({selectedExportIds.size}/{connections.length})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (selectedExportIds.size === connections.length) {
+                        setSelectedExportIds(new Set());
+                      } else {
+                        setSelectedExportIds(new Set(connections.map(c => c.id)));
+                      }
+                    }}
+                    className="text-xs text-accent-purple hover:underline"
+                  >
+                    {selectedExportIds.size === connections.length ? 'Clear all' : 'Select all'}
+                  </button>
+                </div>
+                <div className="max-h-36 overflow-y-auto space-y-1 p-2 rounded-md border border-border bg-background">
+                  {connections.map((conn) => {
+                    const checked = selectedExportIds.has(conn.id);
+                    return (
+                      <label
+                        key={conn.id}
+                        className="flex items-center gap-2.5 px-2 py-1.5 rounded hover:bg-background-hover cursor-pointer text-xs"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => {
+                            setSelectedExportIds(prev => {
+                              const next = new Set(prev);
+                              if (next.has(conn.id)) next.delete(conn.id);
+                              else next.add(conn.id);
+                              return next;
+                            });
+                          }}
+                          className="rounded border-border accent-accent-purple"
+                        />
+                        <span className="font-medium text-foreground truncate">{conn.name}</span>
+                        <span className="text-foreground-muted font-mono truncate ml-auto max-w-[180px]">
+                          {conn.endpoint || 'https://s3.amazonaws.com'}
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label htmlFor="export-master-pw" className="text-xs text-foreground-muted leading-none block">
+                  Master Password (Your S3 Finder Login Password)
+                </label>
+                <div className="relative">
+                  <input
+                    id="export-master-pw"
+                    type={showExportMaster ? 'text' : 'password'}
+                    value={exportMasterPassword}
+                    onChange={(e) => setExportMasterPassword(e.target.value)}
+                    placeholder="Enter your master password"
+                    className="input pr-10 font-mono h-10 text-sm"
+                    autoComplete="current-password"
+                    required
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowExportMaster(!showExportMaster)}
+                    className="absolute inset-y-0 right-0 px-3 flex items-center text-foreground-muted hover:text-foreground transition-colors"
+                    aria-label={showExportMaster ? 'Hide master password' : 'Show master password'}
+                  >
+                    {showExportMaster ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <label htmlFor="export-file-pw" className="text-xs text-foreground-muted leading-none block">
+                    File Password (To Lock Export File)
+                  </label>
+                  <div className="relative">
+                    <input
+                      id="export-file-pw"
+                      type={showExportFilePw ? 'text' : 'password'}
+                      value={exportFilePassword}
+                      onChange={(e) => setExportFilePassword(e.target.value)}
+                      placeholder="Set file password"
+                      className="input pr-10 font-mono h-10 text-sm"
+                      autoComplete="new-password"
+                      required
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowExportFilePw(!showExportFilePw)}
+                      className="absolute inset-y-0 right-0 px-3 flex items-center text-foreground-muted hover:text-foreground transition-colors"
+                      aria-label={showExportFilePw ? 'Hide file password' : 'Show file password'}
+                    >
+                      {showExportFilePw ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label htmlFor="export-confirm-pw" className="text-xs text-foreground-muted leading-none block">
+                    Confirm File Password
+                  </label>
+                  <div className="relative">
+                    <input
+                      id="export-confirm-pw"
+                      type={showExportConfirmPw ? 'text' : 'password'}
+                      value={exportConfirmPassword}
+                      onChange={(e) => setExportConfirmPassword(e.target.value)}
+                      placeholder="Confirm file password"
+                      className="input pr-10 font-mono h-10 text-sm"
+                      autoComplete="new-password"
+                      required
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowExportConfirmPw(!showExportConfirmPw)}
+                      className="absolute inset-y-0 right-0 px-3 flex items-center text-foreground-muted hover:text-foreground transition-colors"
+                      aria-label={showExportConfirmPw ? 'Hide confirm password' : 'Show confirm password'}
+                    >
+                      {showExportConfirmPw ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div className="p-3 rounded-md bg-background/50 border border-dashed border-border space-y-1.5">
+                <span className="text-[11px] font-semibold text-foreground-muted uppercase tracking-wider block">
+                  File Password Requirements
+                </span>
+                <div className="grid grid-cols-2 gap-1">
+                  {exportFilePasswordRequirements.map((req) => (
+                    <div key={req.label} className="flex items-center gap-1.5 text-xs">
+                      <span
+                        className={`w-3.5 h-3.5 rounded-full flex items-center justify-center flex-shrink-0 ${
+                          req.valid ? 'bg-accent-green/20 text-accent-green' : 'bg-background-tertiary text-foreground-muted'
+                        }`}
+                      >
+                        <Check className="w-2.5 h-2.5" />
+                      </span>
+                      <span className={req.valid ? 'text-foreground' : 'text-foreground-muted'}>{req.label}</span>
+                    </div>
+                  ))}
+                </div>
+                {exportConfirmPassword && !exportPasswordsMatch && (
+                  <p className="text-[11px] text-accent-red pt-1">File passwords do not match</p>
+                )}
+              </div>
+
+              <div className="grid grid-cols-2 gap-2 pt-2 border-t border-border">
+                <button
+                  type="button"
+                  onClick={() => { resetTransferState(); setError(null); setView('list'); }}
+                  disabled={exporting}
+                  className="py-2 px-3 rounded-md bg-background-tertiary text-foreground-secondary hover:text-foreground hover:bg-background-hover border border-border transition-all text-sm font-medium"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={
+                    exporting ||
+                    selectedExportIds.size === 0 ||
+                    !exportMasterPassword ||
+                    !exportFilePasswordValid ||
+                    !exportPasswordsMatch
+                  }
+                  className="py-2 px-3 rounded-md bg-accent-purple text-white hover:brightness-110 disabled:opacity-50 disabled:cursor-not-allowed transition-all text-sm font-medium flex items-center justify-center gap-2"
+                >
+                  <Download className="w-4 h-4" />
+                  <span>{exporting ? 'Exporting…' : 'Export .s3finder'}</span>
+                </button>
+              </div>
+            </form>
+          ) : view === 'import' ? (
+            <form onSubmit={handleImportSubmit} className="space-y-3.5 animate-fadeIn">
+              <div className="p-3 rounded-md bg-background border border-border text-xs text-foreground-secondary leading-relaxed">
+                Select an encrypted <code className="font-mono text-foreground">.s3finder</code> file and enter the <strong className="text-foreground font-medium">File Password</strong> provided by the sender. Imported credentials are re-encrypted automatically under your own local vault.
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs text-foreground-muted leading-none block">Export File</label>
+                <input
+                  ref={importFileInputRef}
+                  type="file"
+                  accept=".s3finder,.json,.enc"
+                  onChange={handleImportFileChange}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  onClick={() => importFileInputRef.current?.click()}
+                  className="w-full py-3 px-3 rounded-md border border-dashed border-border bg-background hover:border-accent-purple hover:bg-accent-purple/5 transition-all flex items-center justify-between gap-2 text-xs"
+                >
+                  <span className="flex items-center gap-2 truncate text-foreground">
+                    <Upload className="w-4 h-4 text-accent-purple flex-shrink-0" />
+                    <span className="truncate">{importFileName || 'Choose .s3finder file…'}</span>
+                  </span>
+                  <span className="text-foreground-muted flex-shrink-0">Browse</span>
+                </button>
+              </div>
+
+              <div className="space-y-1.5">
+                <label htmlFor="import-file-pw" className="text-xs text-foreground-muted leading-none block">
+                  File Password
+                </label>
+                <div className="relative">
+                  <input
+                    id="import-file-pw"
+                    type={showImportFilePw ? 'text' : 'password'}
+                    value={importFilePassword}
+                    onChange={(e) => setImportFilePassword(e.target.value)}
+                    placeholder="Enter the file password to unlock"
+                    className="input pr-10 font-mono h-10 text-sm"
+                    autoComplete="off"
+                    required
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowImportFilePw(!showImportFilePw)}
+                    className="absolute inset-y-0 right-0 px-3 flex items-center text-foreground-muted hover:text-foreground transition-colors"
+                    aria-label={showImportFilePw ? 'Hide file password' : 'Show file password'}
+                  >
+                    {showImportFilePw ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label htmlFor="import-conflict" className="text-xs text-foreground-muted leading-none block">
+                  If connection name already exists
+                </label>
+                <div className="relative">
+                  <select
+                    id="import-conflict"
+                    value={conflictStrategy}
+                    onChange={(e) => setConflictStrategy(e.target.value as ImportConflictStrategy)}
+                    className="input appearance-none cursor-pointer pr-10 h-10 text-sm"
+                  >
+                    <option value="skip">Skip duplicate connections</option>
+                    <option value="rename">Keep both (rename imported)</option>
+                    <option value="overwrite">Overwrite existing connections</option>
+                  </select>
+                  <ChevronDown className="w-4 h-4 text-foreground-muted absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2 pt-2 border-t border-border">
+                <button
+                  type="button"
+                  onClick={() => { resetTransferState(); setError(null); setView('list'); }}
+                  disabled={importing}
+                  className="py-2 px-3 rounded-md bg-background-tertiary text-foreground-secondary hover:text-foreground hover:bg-background-hover border border-border transition-all text-sm font-medium"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={importing || !importFileContent || !importFilePassword}
+                  className="py-2 px-3 rounded-md bg-accent-purple text-white hover:brightness-110 disabled:opacity-50 disabled:cursor-not-allowed transition-all text-sm font-medium flex items-center justify-center gap-2"
+                >
+                  <Upload className="w-4 h-4" />
+                  <span>{importing ? 'Importing…' : 'Import Connections'}</span>
+                </button>
+              </div>
+            </form>
           ) : (
             <div className="flex-1 flex flex-col">
               {copyFrom && (
