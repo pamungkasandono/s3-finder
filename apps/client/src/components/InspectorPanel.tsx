@@ -10,6 +10,10 @@ interface InspectorPanelProps {
     bucket: string;
     object: S3Object | null;
     showOpenContainingFolder?: boolean;
+    downloadDisabled?: boolean;
+    downloadDisabledReason?: string;
+    mutationDisabled?: boolean;
+    mutationDisabledReason?: string;
     onClose: () => void;
     onOpenFolder: (obj: S3Object) => void;
     onOpenContainingFolder?: (prefix: string) => void;
@@ -24,6 +28,10 @@ export function InspectorPanel({
     bucket,
     object,
     showOpenContainingFolder,
+    downloadDisabled = false,
+    downloadDisabledReason,
+    mutationDisabled = false,
+    mutationDisabledReason,
     onClose,
     onOpenFolder,
     onOpenContainingFolder,
@@ -133,7 +141,9 @@ export function InspectorPanel({
                         <button
                             type="button"
                             onClick={() => onDownloadZip(object)}
-                            className="btn btn-secondary h-7 px-2.5 text-xs"
+                            disabled={downloadDisabled}
+                            title={downloadDisabled ? downloadDisabledReason : undefined}
+                            className="btn btn-secondary h-7 px-2.5 text-xs disabled:opacity-50 disabled:cursor-not-allowed"
                         >
                             <FolderArchive className="w-3.5 h-3.5" />
                             <span>.zip</span>
@@ -154,7 +164,9 @@ export function InspectorPanel({
                         <button
                             type="button"
                             onClick={() => onDownload(object)}
-                            className={`btn ${canPreview ? 'btn-secondary' : 'btn-primary'} h-7 px-2.5 text-xs`}
+                            disabled={downloadDisabled}
+                            title={downloadDisabled ? downloadDisabledReason : undefined}
+                            className={`btn ${canPreview ? 'btn-secondary' : 'btn-primary'} h-7 px-2.5 text-xs disabled:opacity-50 disabled:cursor-not-allowed`}
                         >
                             <Download className="w-3.5 h-3.5" />
                             <span>Download</span>
@@ -164,8 +176,9 @@ export function InspectorPanel({
                 <button
                     type="button"
                     onClick={() => onRename(object)}
-                    className="btn btn-secondary h-7 px-2.5 text-xs"
-                    title="Rename (F2)"
+                    disabled={mutationDisabled}
+                    className="btn btn-secondary h-7 px-2.5 text-xs disabled:opacity-50 disabled:cursor-not-allowed"
+                    title={mutationDisabled && mutationDisabledReason ? mutationDisabledReason : 'Rename (F2)'}
                 >
                     <Edit3 className="w-3.5 h-3.5" />
                     <span>Rename</span>
@@ -173,8 +186,9 @@ export function InspectorPanel({
                 <button
                     type="button"
                     onClick={() => onDelete(object)}
-                    className="btn btn-secondary h-7 px-2.5 text-xs text-accent-red hover:bg-accent-red/10"
-                    title="Delete (Del)"
+                    disabled={mutationDisabled}
+                    className="btn btn-secondary h-7 px-2.5 text-xs text-accent-red hover:bg-accent-red/10 disabled:opacity-50 disabled:cursor-not-allowed"
+                    title={mutationDisabled && mutationDisabledReason ? mutationDisabledReason : 'Delete (Del)'}
                 >
                     <Trash2 className="w-3.5 h-3.5" />
                 </button>

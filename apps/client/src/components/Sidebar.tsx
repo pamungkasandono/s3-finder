@@ -31,6 +31,9 @@ interface SidebarProps {
     connections?: Connection[];
     activeConnection?: Connection | null;
     onSwitchConnection?: (id: number) => void;
+    connectionSwitchDisabled?: boolean;
+    connectionSwitchDisabledReason?: string;
+    lockedBucket?: string | null;
     pinnedBucket?: string;
     theme: 'dark' | 'light';
     onToggleTheme: () => void;
@@ -58,6 +61,9 @@ export function Sidebar({
     connections = [],
     activeConnection,
     onSwitchConnection,
+    connectionSwitchDisabled = false,
+    connectionSwitchDisabledReason,
+    lockedBucket = null,
     pinnedBucket,
     theme,
     onToggleTheme,
@@ -77,6 +83,12 @@ export function Sidebar({
     const switcherRef = useRef<HTMLDivElement>(null);
 
     const debouncedFilter = useDebounce(bucketFilter, UI_DELAYS.SEARCH_DEBOUNCE);
+
+    useEffect(() => {
+        if (connectionSwitchDisabled) {
+            setSwitcherOpen(false);
+        }
+    }, [connectionSwitchDisabled]);
 
     useEffect(() => {
         if (!switcherOpen) return;
@@ -207,7 +219,18 @@ export function Sidebar({
                                     {copiedBucket === bucket.name ? <Check className="w-3 h-3 text-accent-green" /> : <Copy className="w-3 h-3" />}
                                 </button>
                                 {!pinnedBucket && (
-                                    <button onClick={e => { e.stopPropagation(); onDeleteBucket(bucket.name); }} className="flex items-center justify-center w-6 h-6 rounded text-foreground-secondary hover:text-accent-red active:scale-95 transition-all" tabIndex={collapsed ? -1 : 0} aria-label={`Delete: ${bucket.name}`}>
+                                    <button
+                                        onClick={e => {
+                                            e.stopPropagation();
+                                            if (lockedBucket === bucket.name) return;
+                                            onDeleteBucket(bucket.name);
+                                        }}
+                                        disabled={lockedBucket === bucket.name}
+                                        title={lockedBucket === bucket.name ? 'Cannot delete bucket while an upload to it is in progress' : undefined}
+                                        className="flex items-center justify-center w-6 h-6 rounded text-foreground-secondary hover:text-accent-red active:scale-95 transition-all disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:text-foreground-secondary"
+                                        tabIndex={collapsed ? -1 : 0}
+                                        aria-label={`Delete: ${bucket.name}`}
+                                    >
                                         <Trash2 className="w-3 h-3" />
                                     </button>
                                 )}
@@ -226,14 +249,17 @@ export function Sidebar({
                     <div className="relative" ref={idPrefix === 'desktop' ? switcherRef : undefined}>
                         <button
                             type="button"
+                            disabled={connectionSwitchDisabled}
+                            title={connectionSwitchDisabled ? connectionSwitchDisabledReason : undefined}
                             onClick={() => {
+                                if (connectionSwitchDisabled) return;
                                 if (connections.length > 0 && onSwitchConnection && idPrefix === 'desktop') {
                                     setSwitcherOpen(prev => !prev);
                                 } else {
                                     onOpenConnections();
                                 }
                             }}
-                            className="w-full flex items-center gap-2 h-8 px-2.5 text-foreground-muted hover:text-foreground text-xs transition-colors cursor-pointer rounded-md hover:bg-background-hover"
+                            className="w-full flex items-center gap-2 h-8 px-2.5 text-foreground-muted hover:text-foreground text-xs transition-colors cursor-pointer rounded-md hover:bg-background-hover disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:text-foreground-muted disabled:hover:bg-transparent"
                             tabIndex={collapsed ? -1 : 0}
                             aria-expanded={idPrefix === 'desktop' ? switcherOpen : undefined}
                             aria-label="Switch or manage connections"
@@ -360,7 +386,13 @@ export function Sidebar({
                 {theme === 'dark' ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
             </button>
             {onOpenConnections && (
-                <button onClick={onOpenConnections} className="w-8 h-8 flex items-center justify-center text-foreground-muted hover:text-foreground transition-colors flex-shrink-0 rounded-md" aria-label="Connections" title={activeConnection?.name || 'Connections'}>
+                <button
+                    onClick={onOpenConnections}
+                    disabled={connectionSwitchDisabled}
+                    className="w-8 h-8 flex items-center justify-center text-foreground-muted hover:text-foreground transition-colors flex-shrink-0 rounded-md disabled:opacity-50 disabled:cursor-not-allowed"
+                    aria-label="Connections"
+                    title={connectionSwitchDisabled && connectionSwitchDisabledReason ? connectionSwitchDisabledReason : (activeConnection?.name || 'Connections')}
+                >
                     <Settings className="w-3.5 h-3.5" />
                 </button>
             )}

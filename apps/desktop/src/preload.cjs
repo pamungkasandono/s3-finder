@@ -23,4 +23,13 @@ contextBridge.exposeInMainWorld('s3FinderDesktop', {
       return () => ipcRenderer.removeListener('vault:locked', listener);
     },
   },
+  downloads: {
+    getState: () => ipcRenderer.invoke('downloads:get-state'),
+    cancelAll: () => ipcRenderer.invoke('downloads:cancel-all'),
+    onStateChange: (callback) => {
+      const listener = (_event, nextState) => callback(nextState);
+      ipcRenderer.on('downloads:state-changed', listener);
+      return () => ipcRenderer.removeListener('downloads:state-changed', listener);
+    },
+  },
 });

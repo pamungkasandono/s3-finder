@@ -10,6 +10,8 @@ interface FilePreviewModalProps {
     bucket: string;
     onClose: () => void;
     onDownload: (obj: S3Object) => void;
+    downloadDisabled?: boolean;
+    downloadDisabledReason?: string;
     objects?: S3Object[];
     startIndex?: number;
 }
@@ -19,7 +21,7 @@ const ZOOM_MIN = 0.1;
 const ZOOM_MAX = 10;
 const ZOOM_BUTTON_FACTOR = 1.3; // 30% per click
 
-export function FilePreviewModal({ object, bucket, onClose, onDownload, objects, startIndex }: FilePreviewModalProps) {
+export function FilePreviewModal({ object, bucket, onClose, onDownload, downloadDisabled = false, downloadDisabledReason, objects, startIndex }: FilePreviewModalProps) {
     const [textContent, setTextContent] = useState<string | null>(null);
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState<string | null>(null);
@@ -128,7 +130,14 @@ export function FilePreviewModal({ object, bucket, onClose, onDownload, objects,
             return (
                 <div className="text-center p-8">
                     <p className="text-foreground-muted">{error}</p>
-                    <button onClick={() => onDownload(activeObject)} className="btn btn-secondary mt-4">Download instead</button>
+                    <button
+                        onClick={() => onDownload(activeObject)}
+                        disabled={downloadDisabled}
+                        title={downloadDisabled ? downloadDisabledReason : undefined}
+                        className="btn btn-secondary mt-4 disabled:opacity-50 disabled:cursor-not-allowed"
+                    >
+                        Download instead
+                    </button>
                 </div>
             );
         }
@@ -262,7 +271,13 @@ export function FilePreviewModal({ object, bucket, onClose, onDownload, objects,
                             <div className="w-px h-5 bg-border mx-0.5" />
                         </>
                     )}
-                    <button onClick={(e) => { e.stopPropagation(); onDownload(activeObject); }} className="btn btn-ghost btn-icon w-9 h-9 sm:w-8 sm:h-8" aria-label="Download file">
+                    <button
+                        onClick={(e) => { e.stopPropagation(); onDownload(activeObject); }}
+                        disabled={downloadDisabled}
+                        title={downloadDisabled ? downloadDisabledReason : undefined}
+                        className="btn btn-ghost btn-icon w-9 h-9 sm:w-8 sm:h-8 disabled:opacity-50 disabled:cursor-not-allowed"
+                        aria-label="Download file"
+                    >
                         <Download className="w-4 h-4" />
                     </button>
                     <button onClick={onClose} className="btn btn-ghost btn-icon w-9 h-9 sm:w-8 sm:h-8" aria-label="Close preview">

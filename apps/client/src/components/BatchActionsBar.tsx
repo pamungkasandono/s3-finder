@@ -6,6 +6,10 @@ interface BatchActionsBarProps {
     // 'file' streams a single file directly; 'zip' bundles the selection (folders included).
     downloadMode: 'file' | 'zip';
     downloading: boolean;
+    downloadDisabled?: boolean;
+    downloadDisabledReason?: string;
+    deleteDisabled?: boolean;
+    deleteDisabledReason?: string;
     onClearSelection: () => void;
     onDeleteSelected: () => void;
     onPreviewSelected: () => void;
@@ -17,6 +21,10 @@ export function BatchActionsBar({
     previewableCount,
     downloadMode,
     downloading,
+    downloadDisabled = false,
+    downloadDisabledReason,
+    deleteDisabled = false,
+    deleteDisabledReason,
     onClearSelection,
     onDeleteSelected,
     onPreviewSelected,
@@ -27,6 +35,8 @@ export function BatchActionsBar({
     const downloadLabel = downloading
         ? 'Preparing…'
         : downloadMode === 'zip' ? 'Download .zip' : 'Download';
+
+    const isDownloadBlocked = downloading || downloadDisabled;
 
     return (
         <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 mb-safe animate-slideUp">
@@ -46,8 +56,9 @@ export function BatchActionsBar({
 
                 <button
                     onClick={onDownloadSelected}
-                    disabled={downloading}
-                    className="text-xs font-medium px-3 py-2 bg-background-secondary text-foreground-secondary hover:bg-background-hover hover:text-foreground transition-colors whitespace-nowrap disabled:opacity-60 disabled:cursor-wait"
+                    disabled={isDownloadBlocked}
+                    title={downloadDisabled ? downloadDisabledReason : undefined}
+                    className={`text-xs font-medium px-3 py-2 bg-background-secondary text-foreground-secondary hover:bg-background-hover hover:text-foreground transition-colors whitespace-nowrap disabled:opacity-50 ${downloading ? 'disabled:cursor-wait' : 'disabled:cursor-not-allowed'}`}
                     aria-busy={downloading}
                 >
                     {downloadLabel}
@@ -55,7 +66,9 @@ export function BatchActionsBar({
 
                 <button
                     onClick={onDeleteSelected}
-                    className="text-xs font-medium px-3 py-2 bg-background-secondary text-accent-red hover:bg-accent-red/10 transition-colors whitespace-nowrap"
+                    disabled={deleteDisabled}
+                    title={deleteDisabled ? deleteDisabledReason : undefined}
+                    className="text-xs font-medium px-3 py-2 bg-background-secondary text-accent-red hover:bg-accent-red/10 transition-colors whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                     Delete
                 </button>

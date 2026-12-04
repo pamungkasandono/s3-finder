@@ -84,6 +84,25 @@ export interface DesktopVaultAPI {
   onLocked: (callback: (payload: { reason: 'sleep' | string }) => void) => () => void;
 }
 
+export interface DesktopDownloadItem {
+  id: string;
+  filename: string;
+  receivedBytes: number;
+  totalBytes: number;
+  state: 'progressing' | 'interrupted';
+}
+
+export interface DesktopDownloadState {
+  activeCount: number;
+  items: DesktopDownloadItem[];
+}
+
+export interface DesktopDownloadsAPI {
+  getState: () => Promise<DesktopDownloadState>;
+  cancelAll: () => Promise<DesktopDownloadState>;
+  onStateChange: (callback: (state: DesktopDownloadState) => void) => () => void;
+}
+
 declare global {
   interface Window {
     s3FinderDesktop?: {
@@ -91,6 +110,7 @@ declare global {
       platform: string;
       updater?: DesktopUpdaterAPI;
       vault?: DesktopVaultAPI;
+      downloads?: DesktopDownloadsAPI;
     };
   }
 }

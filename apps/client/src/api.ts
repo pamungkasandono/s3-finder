@@ -533,13 +533,30 @@ export function getZipUrl(bucket: string, token: string): string {
   return `${API_BASE}/objects/${encodeURIComponent(bucket)}/zip/${token}`;
 }
 
+export interface UploadBatchFailure {
+  name: string;
+  key?: string;
+  error: string;
+}
+
+export interface UploadBatchResult {
+  success: boolean;
+  uploaded: Array<{ key: string; size: number }>;
+  failed: UploadBatchFailure[];
+}
+
 export async function uploadFiles(
   bucket: string,
   prefix: string,
   files: File[],
   renamedNames?: Map<File, string>,
-  onProgress?: (percent: number) => void
-): Promise<void> {
+  onProgress?: (percent: number) => void,
+  signal?: AbortSignal
+): Promise<UploadBatchResult> {
+  if (signal?.aborted) {
+    throw new ApiError('Upload cancelled', 0, 'CANCELLED');
+  }
+
   const formData = new FormData();
   formData.append('prefix', prefix);
 
@@ -559,45 +576,91 @@ export async function uploadFiles(
 
   // XHR instead of fetch because fetch has no upload progress event support.
   // We need progress tracking for the upload progress bar.
-  return new Promise<void>((resolve, reject) => {
+  return new Promise<UploadBatchResult>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
+    let settled = false;
+
+    const cleanup = () => {
+      if (signal) {
+        signal.removeEventListener('abort', onAbort);
+      }
+    };
+
+    const rejectOnce = (err: Error) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(err);
+    };
+
+    const onAbort = () => {
+      xhr.abort();
+      rejectOnce(new ApiError('Upload cancelled', 0, 'CANCELLED'));
+    };
+
+    if (signal) {
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
+
     xhr.open('POST', url);
     xhr.withCredentials = true;
     xhr.timeout = API_TIMEOUTS.UPLOAD;
 
     xhr.upload.onprogress = (event) => {
-      if (onProgress && event.lengthComputable) {
+      if (settled || signal?.aborted) return;
+      if (onProgress && event.lengthComputable && event.total > 0) {
         const percent = Math.round((event.loaded / event.total) * 100);
         onProgress(percent);
       }
     };
 
     xhr.onload = () => {
+      if (settled) return;
       if (xhr.status >= 200 && xhr.status < 300) {
-        resolve();
+        settled = true;
+        cleanup();
+        try {
+          const data = JSON.parse(xhr.responseText || '{}');
+          resolve({
+            success: Boolean(data.success),
+            uploaded: Array.isArray(data.uploaded) ? data.uploaded : [],
+            failed: Array.isArray(data.failed) ? data.failed : [],
+          });
+        } catch {
+          resolve({
+            success: true,
+            uploaded: files.map(file => ({ key: renamedNames?.get(file) || file.name, size: file.size })),
+            failed: [],
+          });
+        }
       } else {
         try {
           const data = JSON.parse(xhr.responseText);
           const s3Code = data.s3Code || data.code || data.Code;
           const message = data.error || data.message || data.Message || 'Upload failed';
           if (xhr.status === 401) {
-            notifyUnauthorized(s3Code === 'VAULT_LOCKED' ? 'vault_locked' : undefined);
+            const isVaultLocked = data.code === 'VAULT_LOCKED' || s3Code === 'VAULT_LOCKED';
+            notifyUnauthorized(isVaultLocked ? 'vault_locked' : undefined);
           }
-          const error = new ApiError(message, xhr.status, undefined, s3Code);
+          const error = new ApiError(message, xhr.status, data.code, s3Code);
           error.message = error.getUserMessage();
-          reject(error);
+          rejectOnce(error);
         } catch {
-          reject(new ApiError('Upload failed', xhr.status, 'UPLOAD_ERROR'));
+          rejectOnce(new ApiError('Upload failed', xhr.status, 'UPLOAD_ERROR'));
         }
       }
     };
 
+    xhr.onabort = () => {
+      rejectOnce(new ApiError('Upload cancelled', 0, 'CANCELLED'));
+    };
+
     xhr.onerror = () => {
-      reject(new ApiError('Network error - check your connection', 0, 'NETWORK_ERROR'));
+      rejectOnce(new ApiError('Network error - check your connection', 0, 'NETWORK_ERROR'));
     };
 
     xhr.ontimeout = () => {
-      reject(new ApiError('Request timed out', 408, 'TIMEOUT'));
+      rejectOnce(new ApiError('Request timed out', 408, 'TIMEOUT'));
     };
 
     xhr.send(formData);

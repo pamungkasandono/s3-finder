@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Menu, shell, dialog, powerMonitor, type MenuItemConstructorOptions } from 'electron';
+import { app, BrowserWindow, Menu, shell, dialog, powerMonitor, ipcMain, type DownloadItem, type MenuItemConstructorOptions } from 'electron';
 import path from 'path';
 import { fileURLToPath, pathToFileURL } from 'url';
 import { initUpdater, scheduleStartupUpdateCheck } from './updater.js';
@@ -15,10 +15,79 @@ interface ServerHandle {
 
 const DEFAULT_DESKTOP_PORT = 41337;
 
+interface DesktopDownloadItemState {
+  id: string;
+  filename: string;
+  receivedBytes: number;
+  totalBytes: number;
+  state: 'progressing' | 'interrupted';
+}
+
+interface DesktopDownloadState {
+  activeCount: number;
+  items: DesktopDownloadItemState[];
+}
+
 let mainWindow: BrowserWindow | null = null;
 let serverHandle: ServerHandle | null = null;
 let localOrigin = '';
 let isQuitting = false;
+const activeDownloads = new Map<string, { item: DownloadItem; state: DesktopDownloadItemState }>();
+let nextDownloadId = 1;
+let downloadSessionWired = false;
+let downloadBroadcastTimer: NodeJS.Timeout | null = null;
+
+function isTrackedS3DownloadUrl(rawUrl: string): boolean {
+  if (!localOrigin) return false;
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.origin !== localOrigin) return false;
+    if (!parsed.pathname.startsWith('/api/objects/')) return false;
+    if (parsed.pathname.includes('/zip/')) return true;
+    if (parsed.pathname.endsWith('/proxy')) {
+      const dl = parsed.searchParams.get('download');
+      return dl === '1' || dl === 'true';
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+function getDownloadStateSnapshot(): DesktopDownloadState {
+  return {
+    activeCount: activeDownloads.size,
+    items: Array.from(activeDownloads.values(), (entry) => ({ ...entry.state })),
+  };
+}
+
+function emitDownloadStateNow(): void {
+  if (downloadBroadcastTimer) {
+    clearTimeout(downloadBroadcastTimer);
+    downloadBroadcastTimer = null;
+  }
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('downloads:state-changed', getDownloadStateSnapshot());
+  }
+}
+
+function scheduleDownloadBroadcast(): void {
+  if (downloadBroadcastTimer) return;
+  downloadBroadcastTimer = setTimeout(() => {
+    downloadBroadcastTimer = null;
+    emitDownloadStateNow();
+  }, 200);
+}
+
+function cancelAllDownloads(): void {
+  for (const entry of Array.from(activeDownloads.values())) {
+    try {
+      entry.item.cancel();
+    } catch {
+      // Ignore already-settled items
+    }
+  }
+}
 
 app.setName('S3 Finder');
 
@@ -243,6 +312,45 @@ function createMainWindow(url?: string): { win: BrowserWindow; initialLoad: Prom
     }
   });
 
+  if (!downloadSessionWired) {
+    downloadSessionWired = true;
+    win.webContents.session.on('will-download', (_event, item) => {
+      if (!isTrackedS3DownloadUrl(item.getURL())) {
+        return;
+      }
+
+      const id = String(nextDownloadId++);
+      const entry: { item: DownloadItem; state: DesktopDownloadItemState } = {
+        item,
+        state: {
+          id,
+          filename: item.getFilename() || 'download',
+          receivedBytes: item.getReceivedBytes(),
+          totalBytes: item.getTotalBytes(),
+          state: item.getState() === 'interrupted' ? 'interrupted' : 'progressing',
+        },
+      };
+
+      activeDownloads.set(id, entry);
+      emitDownloadStateNow();
+
+      item.on('updated', (_updateEvent, state) => {
+        const current = activeDownloads.get(id);
+        if (!current) return;
+        current.state.filename = item.getFilename() || current.state.filename;
+        current.state.receivedBytes = item.getReceivedBytes();
+        current.state.totalBytes = item.getTotalBytes();
+        current.state.state = state === 'interrupted' ? 'interrupted' : 'progressing';
+        scheduleDownloadBroadcast();
+      });
+
+      item.once('done', () => {
+        activeDownloads.delete(id);
+        emitDownloadStateNow();
+      });
+    });
+  }
+
   const initialUrl = url || LOADING_URL;
   const initialLoad = win.loadURL(initialUrl).catch((err) => {
     if (initialUrl === LOADING_URL || win.isDestroyed() || isQuitting || isAbortedLoadError(err)) {
@@ -293,10 +401,16 @@ if (gotLock) {
   app.whenReady().then(async () => {
     buildApplicationMenu();
     initUpdater(() => mainWindow);
+    ipcMain.handle('downloads:get-state', () => getDownloadStateSnapshot());
+    ipcMain.handle('downloads:cancel-all', () => {
+      cancelAllDownloads();
+      return getDownloadStateSnapshot();
+    });
     const { win, initialLoad } = createMainWindow();
     try {
       const url = await startEmbeddedServer();
       powerMonitor.on('suspend', () => {
+        cancelAllDownloads();
         serverHandle?.lockVault();
         if (mainWindow && !mainWindow.isDestroyed()) {
           mainWindow.webContents.send('vault:locked', { reason: 'sleep' });
@@ -336,6 +450,7 @@ if (gotLock) {
   });
 
   app.on('window-all-closed', () => {
+    cancelAllDownloads();
     serverHandle?.lockVault();
     if (process.platform !== 'darwin') {
       app.quit();
@@ -351,6 +466,11 @@ if (gotLock) {
     }
     event.preventDefault();
     isQuitting = true;
+    if (downloadBroadcastTimer) {
+      clearTimeout(downloadBroadcastTimer);
+      downloadBroadcastTimer = null;
+    }
+    cancelAllDownloads();
 
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.destroy();

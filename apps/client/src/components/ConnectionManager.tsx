@@ -165,9 +165,10 @@ interface ConnectionManagerProps {
   isOpen: boolean;
   onClose: () => void;
   onConnectionChange: () => void;
+  transferActive?: boolean;
 }
 
-export function ConnectionManager({ isOpen, onClose, onConnectionChange }: ConnectionManagerProps) {
+export function ConnectionManager({ isOpen, onClose, onConnectionChange, transferActive = false }: ConnectionManagerProps) {
   const [connections, setConnections] = useState<Connection[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -388,10 +389,19 @@ export function ConnectionManager({ isOpen, onClose, onConnectionChange }: Conne
 
   function handleDelete(e: React.MouseEvent, id: number) {
     e.stopPropagation();
+    const target = connections.find(c => c.id === id);
+    if (transferActive && target?.isActive) {
+      setError('Cannot delete the active connection while a transfer is in progress.');
+      return;
+    }
     setDeleteConfirm(id);
   }
 
   async function handleActivate(id: number) {
+    if (transferActive) {
+      setError('Cannot switch connections while an upload or download is in progress.');
+      return;
+    }
     try {
       await api.activateConnection(id);
       await loadConnections();
@@ -672,6 +682,12 @@ export function ConnectionManager({ isOpen, onClose, onConnectionChange }: Conne
 
           {view === 'list' ? (
             <div className="animate-fadeIn">
+              {transferActive && (
+                <div className="mb-3 p-2.5 bg-accent-yellow/10 border border-accent-yellow/25 rounded-md text-accent-yellow text-xs flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 flex-shrink-0" />
+                  <span>Upload or download in progress — switching or deleting the active connection is disabled until the transfer completes.</span>
+                </div>
+              )}
               <div className="space-y-2">
                 {loading ? (
                   <div className="flex items-center justify-center py-8 text-foreground-muted">
@@ -688,9 +704,17 @@ export function ConnectionManager({ isOpen, onClose, onConnectionChange }: Conne
                   connections.map((conn) => (
                     <div
                       key={conn.id}
-                      onClick={() => handleActivate(conn.id)}
-                      className={`group relative flex items-center justify-between p-3 !rounded-md bg-background-tertiary transition-all cursor-pointer overflow-hidden ${conn.isActive ? 'ring-1 ring-accent-purple' : 'hover:bg-accent-purple/5'
-                        }`}
+                      onClick={() => {
+                        if (transferActive && !conn.isActive) return;
+                        if (transferActive && conn.isActive) return;
+                        handleActivate(conn.id);
+                      }}
+                      title={transferActive && !conn.isActive ? 'Cancel active upload or download before switching connections' : undefined}
+                      className={`group relative flex items-center justify-between p-3 !rounded-md bg-background-tertiary transition-all overflow-hidden ${
+                        transferActive && !conn.isActive
+                          ? 'opacity-60 cursor-not-allowed'
+                          : 'cursor-pointer'
+                      } ${conn.isActive ? 'ring-1 ring-accent-purple' : !transferActive ? 'hover:bg-accent-purple/5' : ''}`}
                     >
                       {/* Left accent border */}
                       <div className={`absolute left-0 top-0 bottom-0 w-1 rounded-l-lg transition-colors ${conn.isActive ? 'bg-accent-purple' : 'bg-transparent group-hover:bg-accent-purple/50'}`} />
@@ -736,8 +760,9 @@ export function ConnectionManager({ isOpen, onClose, onConnectionChange }: Conne
                         </button>
                         <button
                           onClick={(e) => handleDelete(e, conn.id)}
-                          className="p-1.5 text-foreground-muted hover:text-accent-red rounded transition-colors"
-                          title="Delete"
+                          disabled={transferActive && conn.isActive}
+                          className="p-1.5 text-foreground-muted hover:text-accent-red rounded transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                          title={transferActive && conn.isActive ? 'Cannot delete active connection during transfer' : 'Delete'}
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>

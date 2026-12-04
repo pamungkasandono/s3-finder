@@ -273,35 +273,57 @@ const PART_CONCURRENCY = 5;
 // Memory: small files load fully (≤ MULTIPART_THRESHOLD); large files use
 // positional fd.read so we never hold more than PART_CONCURRENCY * PART_SIZE in
 // memory regardless of total file size.
+function createAbortError(): Error {
+  const err = new Error('Upload aborted');
+  err.name = 'AbortError';
+  return err;
+}
+
 export async function uploadFile(
   bucket: string,
   key: string,
   filePath: string,
   size: number,
-  contentType?: string
+  contentType?: string,
+  signal?: AbortSignal
 ): Promise<void> {
+  if (signal?.aborted) {
+    throw createAbortError();
+  }
+
   const client = getS3Client();
+  const reqOpts = signal ? { abortSignal: signal } : undefined;
 
   if (size <= MULTIPART_THRESHOLD) {
     const body = await fs.promises.readFile(filePath);
-    await client.send(new PutObjectCommand({
-      Bucket: bucket,
-      Key: key,
-      Body: body,
-      ContentType: contentType,
-    }));
+    if (signal?.aborted) {
+      throw createAbortError();
+    }
+    await client.send(
+      new PutObjectCommand({
+        Bucket: bucket,
+        Key: key,
+        Body: body,
+        ContentType: contentType,
+      }),
+      reqOpts
+    );
     return;
   }
 
   const fd = await fs.promises.open(filePath, 'r');
   let uploadId: string | undefined;
+  let activeBatch: Promise<{ ETag: string; PartNumber: number }>[] = [];
 
   try {
-    const created = await client.send(new CreateMultipartUploadCommand({
-      Bucket: bucket,
-      Key: key,
-      ContentType: contentType,
-    }));
+    const created = await client.send(
+      new CreateMultipartUploadCommand({
+        Bucket: bucket,
+        Key: key,
+        ContentType: contentType,
+      }),
+      reqOpts
+    );
     uploadId = created.UploadId;
     if (!uploadId) {
       throw new Error('Failed to initiate multipart upload');
@@ -311,43 +333,69 @@ export async function uploadFile(
     const parts: { ETag: string; PartNumber: number }[] = [];
 
     for (let i = 0; i < totalParts; i += PART_CONCURRENCY) {
+      if (signal?.aborted) {
+        throw createAbortError();
+      }
       const batch: Promise<{ ETag: string; PartNumber: number }>[] = [];
+      activeBatch = batch;
       for (let j = i; j < Math.min(i + PART_CONCURRENCY, totalParts); j++) {
+        if (signal?.aborted) {
+          throw createAbortError();
+        }
         const partNumber = j + 1;
         const offset = j * PART_SIZE;
         const length = Math.min(PART_SIZE, size - offset);
         // allocUnsafe is fine: fd.read overwrites the full range we hand it.
         const buf = Buffer.allocUnsafe(length);
         await fd.read(buf, 0, length, offset);
+        if (signal?.aborted) {
+          throw createAbortError();
+        }
 
         batch.push(
-          client.send(new UploadPartCommand({
-            Bucket: bucket,
-            Key: key,
-            UploadId: uploadId,
-            PartNumber: partNumber,
-            Body: buf,
-          })).then(result => ({
+          client.send(
+            new UploadPartCommand({
+              Bucket: bucket,
+              Key: key,
+              UploadId: uploadId,
+              PartNumber: partNumber,
+              Body: buf,
+            }),
+            reqOpts
+          ).then(result => ({
             ETag: result.ETag!,
             PartNumber: partNumber,
           }))
         );
       }
       parts.push(...await Promise.all(batch));
+      activeBatch = [];
+    }
+
+    if (signal?.aborted) {
+      throw createAbortError();
     }
 
     // S3 requires parts ordered by PartNumber on completion.
     parts.sort((a, b) => a.PartNumber - b.PartNumber);
 
-    await client.send(new CompleteMultipartUploadCommand({
-      Bucket: bucket,
-      Key: key,
-      UploadId: uploadId,
-      MultipartUpload: { Parts: parts },
-    }));
+    await client.send(
+      new CompleteMultipartUploadCommand({
+        Bucket: bucket,
+        Key: key,
+        UploadId: uploadId,
+        MultipartUpload: { Parts: parts },
+      }),
+      reqOpts
+    );
   } catch (error) {
+    if (activeBatch.length > 0) {
+      await Promise.allSettled(activeBatch);
+      activeBatch = [];
+    }
     if (uploadId) {
       try {
+        // Never pass the aborted signal here so orphan multipart parts are always cleaned up on S3.
         await client.send(new AbortMultipartUploadCommand({
           Bucket: bucket,
           Key: key,

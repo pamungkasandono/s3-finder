@@ -1,9 +1,14 @@
-import { Router, Request, Response } from 'express';
+import { Router, Request, Response, NextFunction } from 'express';
 import multer from 'multer';
 import path from 'path';
 import fs from 'fs';
 import * as s3 from '../services/s3.js';
 import * as zip from '../services/zip.js';
+import {
+  computeUploadConcurrency,
+  isFatalUploadError,
+  runUploadWorkerPool,
+} from '../services/uploadBatch.js';
 import { isValidBucketName } from '../utils/validation.js';
 import { assertBucketAllowed } from '../utils/pinnedBucket.js';
 import {
@@ -24,10 +29,50 @@ if (!fs.existsSync(UPLOAD_TEMP_DIR)) {
   fs.mkdirSync(UPLOAD_TEMP_DIR, { recursive: true });
 }
 
+const MAX_UPLOAD_FILES_PER_BATCH = 100;
+
 const upload = multer({
   dest: UPLOAD_TEMP_DIR,
-  limits: { fileSize: MAX_FILE_SIZE }
+  limits: {
+    fileSize: MAX_FILE_SIZE,
+    files: MAX_UPLOAD_FILES_PER_BATCH,
+  },
 });
+
+async function unlinkTempFiles(files: ReadonlyArray<Express.Multer.File> | undefined): Promise<void> {
+  if (!files || files.length === 0) return;
+  const paths = files.map(file => file.path).filter((p): p is string => Boolean(p));
+  for (let i = 0; i < paths.length; i += 25) {
+    await Promise.allSettled(paths.slice(i, i + 25).map(p => fs.promises.unlink(p)));
+  }
+}
+
+function handleUploadMiddleware(req: Request, res: Response, next: NextFunction): void {
+  upload.array('files')(req, res, (err: any) => {
+    if (!err) {
+      next();
+      return;
+    }
+
+    const partialFiles = Array.isArray(req.files) ? (req.files as Express.Multer.File[]) : [];
+    unlinkTempFiles(partialFiles).catch(() => {});
+
+    if (err instanceof multer.MulterError) {
+      if (err.code === 'LIMIT_FILE_SIZE') {
+        res.status(413).json({ error: 'File exceeds the 500 MB per-file size limit' });
+        return;
+      }
+      if (err.code === 'LIMIT_FILE_COUNT') {
+        res.status(400).json({ error: `Too many files in a single batch (limit ${MAX_UPLOAD_FILES_PER_BATCH})` });
+        return;
+      }
+      res.status(400).json({ error: err.message || 'Upload parsing failed' });
+      return;
+    }
+
+    res.status(400).json({ error: err?.message || 'Upload failed' });
+  });
+}
 
 // Sanitize filename - prevent path traversal, preserve unicode
 function sanitizeFilename(filename: string): string {
@@ -333,8 +378,16 @@ router.get('/:bucket/metadata', async (req: Request, res: Response) => {
   }
 });
 
-router.post('/:bucket/upload', upload.array('files'), async (req: Request, res: Response) => {
+router.post('/:bucket/upload', handleUploadMiddleware, async (req: Request, res: Response) => {
   const files = (req.files as Express.Multer.File[]) || [];
+  const controller = new AbortController();
+  const onDisconnect = () => {
+    if (!res.writableEnded) {
+      controller.abort();
+    }
+  };
+  req.on('aborted', onDisconnect);
+  res.on('close', onDisconnect);
 
   try {
     const { bucket } = req.params;
@@ -343,52 +396,114 @@ router.post('/:bucket/upload', upload.array('files'), async (req: Request, res: 
     }
     assertBucketAllowed(bucket);
 
-    const prefix = (req.body.prefix as string) || '';
+    const prefix = typeof req.body.prefix === 'string' ? req.body.prefix : '';
+    if (prefix.includes('../')) {
+      return res.status(400).json({ error: 'Invalid prefix' });
+    }
 
-    if (!files || files.length === 0) {
+    if (files.length === 0) {
       return res.status(400).json({ error: 'No files provided' });
     }
 
     // Parse renamed names if provided (for handling duplicate names)
     let renamedNames: string[] | null = null;
-    if (req.body.names) {
+    if (typeof req.body.names === 'string' && req.body.names.length > 0) {
       try {
-        renamedNames = JSON.parse(req.body.names);
+        const parsed = JSON.parse(req.body.names);
+        if (Array.isArray(parsed) && parsed.every(item => typeof item === 'string')) {
+          renamedNames = parsed;
+        }
       } catch {
-        // Ignore parse errors, use original names
+        // Ignore malformed names payload, fall back to original names
       }
     }
 
-    const results = [];
-    for (let i = 0; i < files.length; i++) {
-      const file = files[i];
-      // Use renamed name if provided, otherwise use original
-      const originalName = renamedNames && renamedNames[i] ? renamedNames[i] : file.originalname;
-      const safeName = sanitizeFilename(originalName);
-      const key = prefix ? `${prefix}${safeName}` : safeName;
+    const results: Array<{ key: string; size: number }> = [];
+    const failed: Array<{ name: string; key: string; error: string }> = [];
+    let fatalError: { message: string; s3Code?: string; status: number; code?: string } | null = null;
 
-      if (!isValidObjectKey(key)) {
-        continue; // Skip invalid keys
-      }
+    const concurrency = computeUploadConcurrency(files);
 
-      await s3.uploadFile(bucket, key, file.path, file.size, file.mimetype);
-      results.push({ key, size: file.size });
+    await runUploadWorkerPool({
+      items: files,
+      concurrency,
+      signal: controller.signal,
+      shouldStop: () => fatalError !== null,
+      worker: async (file, i) => {
+        const originalName = renamedNames && renamedNames[i] ? renamedNames[i] : file.originalname;
+        const safeName = sanitizeFilename(originalName);
+        const key = prefix ? `${prefix}${safeName}` : safeName;
+
+        if (!isValidObjectKey(key)) {
+          failed.push({
+            name: originalName,
+            key,
+            error: 'Invalid file name or path exceeds S3 key limit (1024 bytes)',
+          });
+          return;
+        }
+
+        try {
+          await s3.uploadFile(bucket, key, file.path, file.size, file.mimetype, controller.signal);
+          results.push({ key, size: file.size });
+        } catch (err: any) {
+          if (controller.signal.aborted || err?.name === 'AbortError') {
+            return;
+          }
+
+          const { message, s3Code, status } = getS3ErrorDetails(err);
+          failed.push({ name: originalName, key, error: message });
+
+          if (isFatalUploadError(err)) {
+            const code = typeof err?.code === 'string' ? err.code : undefined;
+            const isVaultLocked = code === 'VAULT_LOCKED' || status === 401;
+            if (!fatalError || isVaultLocked) {
+              fatalError = { message, s3Code: s3Code ? String(s3Code) : undefined, status, code };
+            }
+            controller.abort();
+          }
+        }
+      },
+    });
+
+    if (res.writableEnded || res.headersSent) {
+      return;
     }
 
-    res.json({ success: true, uploaded: results });
+    if (fatalError) {
+      const f = fatalError as { message: string; s3Code?: string; status: number; code?: string };
+      if (f.code === 'VAULT_LOCKED' || f.status === 401) {
+        return res.status(401).json({
+          error: f.message,
+          s3Code: f.code || f.s3Code || 'VAULT_LOCKED',
+          ...(f.code ? { code: f.code } : {}),
+          uploaded: results,
+          failed,
+        });
+      }
+      if (results.length === 0) {
+        return res.status(f.status).json({
+          error: f.message,
+          s3Code: f.s3Code,
+          uploaded: [],
+          failed,
+        });
+      }
+    }
+
+    res.json({ success: failed.length === 0, uploaded: results, failed });
   } catch (error: any) {
     console.error('Error uploading files:', error);
-    const { message, s3Code, status } = getS3ErrorDetails(error);
-    res.status(status).json({ error: message, s3Code });
+    if (!res.writableEnded && !res.headersSent) {
+      const { message, s3Code, status } = getS3ErrorDetails(error);
+      res.status(status).json({ error: message, s3Code });
+    }
   } finally {
+    req.off('aborted', onDisconnect);
+    res.off('close', onDisconnect);
     // Multer writes uploads to disk before we read them into Buffer payloads.
-    // Always clean up temp files -- even on error -- to prevent disk fill on
-    // repeated failures. allSettled so one unlink failure doesn't block the rest.
-    await Promise.allSettled(
-      files
-        .filter(file => file.path)
-        .map(file => fs.promises.unlink(file.path))
-    );
+    // Always clean up temp files -- even on error or cancel -- to prevent disk fill.
+    await unlinkTempFiles(files);
   }
 });
 

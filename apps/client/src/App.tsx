@@ -2,10 +2,18 @@ import { useState, useEffect, useCallback, useRef, useMemo, lazy, Suspense } fro
 import { useDropzone } from 'react-dropzone';
 import { Folder, Database, X, Search } from 'lucide-react';
 import * as api from './api';
-import type { Bucket, S3Object, ToastState, SortField, SortDirection, DesktopUpdateState } from './types';
+import type { Bucket, S3Object, ToastState, SortField, SortDirection, DesktopUpdateState, DesktopDownloadState } from './types';
 import { getFileName, getParentPrefix, isPreviewable, triggerDownload } from './utils/fileUtils';
+import { formatBytes } from './utils/formatters';
 import { normalizeBucketName, validateBucketName } from './utils/validation';
 import { resolveUploadConflicts, generateUniqueName, hasNameConflict } from './utils/uniqueName';
+import { runBatchUpload } from './utils/batchUpload';
+import {
+  isBucketLockedByUpload,
+  isObjectLockedByUpload,
+  hasAnyLockedObject,
+  type UploadTarget,
+} from './utils/transferGuards';
 import { useNetworkStatus } from './hooks/useNetworkStatus';
 import { Sidebar } from './components/Sidebar';
 import { Header } from './components/Header';
@@ -64,9 +72,24 @@ export default function App() {
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
   const [uploadFileLabel, setUploadFileLabel] = useState<string | undefined>(undefined);
+  const [uploadDetailText, setUploadDetailText] = useState<string | undefined>(undefined);
+  const [uploadFailedCount, setUploadFailedCount] = useState(0);
+  const [uploadCancelling, setUploadCancelling] = useState(false);
+  const uploadingRef = useRef(false);
+  const uploadSessionRef = useRef(0);
+  const uploadAbortRef = useRef<AbortController | null>(null);
+  const [activeUploadTarget, setActiveUploadTarget] = useState<UploadTarget | null>(null);
+  const activeUploadTargetRef = useRef<UploadTarget | null>(null);
   const [inspectedObject, setInspectedObject] = useState<S3Object | null>(null);
   // True while the server expands a zip selection; the browser's own download UI takes over after
   const [preparingZip, setPreparingZip] = useState(false);
+  const preparingZipRef = useRef(false);
+  const [downloadPending, setDownloadPending] = useState(false);
+  const downloadPendingRef = useRef(false);
+  const downloadPendingTimerRef = useRef<number | null>(null);
+  const [desktopDownloads, setDesktopDownloads] = useState<DesktopDownloadState>({ activeCount: 0, items: [] });
+  const desktopDownloadCountRef = useRef(0);
+  const desktopDownloadsApi = window.s3FinderDesktop?.downloads;
   const [toast, setToast] = useState<ToastState | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -197,7 +220,97 @@ export default function App() {
     }
   }
 
+  const clearDownloadPending = useCallback(() => {
+    if (downloadPendingTimerRef.current !== null) {
+      clearTimeout(downloadPendingTimerRef.current);
+      downloadPendingTimerRef.current = null;
+    }
+    downloadPendingRef.current = false;
+    setDownloadPending(false);
+  }, []);
+
+  const armDownloadPending = useCallback(() => {
+    if (downloadPendingTimerRef.current !== null) {
+      clearTimeout(downloadPendingTimerRef.current);
+    }
+    downloadPendingRef.current = true;
+    setDownloadPending(true);
+    // Fallback timeout ensures handoff lock self-clears if Electron blocks or skips a download.
+    downloadPendingTimerRef.current = window.setTimeout(() => {
+      downloadPendingTimerRef.current = null;
+      downloadPendingRef.current = false;
+      setDownloadPending(false);
+    }, 1500);
+  }, []);
+
+  useEffect(() => {
+    if (!desktopDownloadsApi) return;
+    let mounted = true;
+    desktopDownloadsApi.getState().then((next) => {
+      if (!mounted) return;
+      desktopDownloadCountRef.current = next.activeCount;
+      setDesktopDownloads(next);
+      if (next.activeCount > 0) {
+        clearDownloadPending();
+      }
+    }).catch(() => {});
+
+    const unsubscribe = desktopDownloadsApi.onStateChange((next) => {
+      if (!mounted) return;
+      desktopDownloadCountRef.current = next.activeCount;
+      setDesktopDownloads(next);
+      if (next.activeCount > 0) {
+        clearDownloadPending();
+      }
+    });
+
+    return () => {
+      mounted = false;
+      unsubscribe();
+      clearDownloadPending();
+    };
+  }, [desktopDownloadsApi, clearDownloadPending]);
+
+  const isDownloadActiveSync = useCallback(() => {
+    return (
+      preparingZipRef.current ||
+      desktopDownloadCountRef.current > 0 ||
+      downloadPendingRef.current
+    );
+  }, []);
+
+  const isDownloading = preparingZip || desktopDownloads.activeCount > 0 || downloadPending;
+  const isTransferActive = uploading || isDownloading;
+
+  const abortActiveUpload = useCallback(() => {
+    uploadSessionRef.current += 1;
+    uploadAbortRef.current?.abort();
+    uploadAbortRef.current = null;
+    uploadingRef.current = false;
+    activeUploadTargetRef.current = null;
+    setActiveUploadTarget(null);
+    setUploading(false);
+    setUploadProgress(0);
+    setUploadFileLabel(undefined);
+    setUploadDetailText(undefined);
+    setUploadFailedCount(0);
+    setUploadCancelling(false);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      abortActiveUpload();
+    };
+  }, [abortActiveUpload]);
+
   const clearSensitiveState = useCallback(() => {
+    abortActiveUpload();
+    preparingZipRef.current = false;
+    setPreparingZip(false);
+    clearDownloadPending();
+    desktopDownloadsApi?.cancelAll().catch(() => {});
+    desktopDownloadCountRef.current = 0;
+    setDesktopDownloads({ activeCount: 0, items: [] });
     searchAbortRef.current?.();
     searchAbortRef.current = null;
     cancelLoadAllRef.current = true;
@@ -278,7 +391,7 @@ export default function App() {
       // Cmd/Ctrl + U for upload
       if ((e.metaKey || e.ctrlKey) && e.key === 'u') {
         e.preventDefault();
-        if (selectedBucket && fileInputRef.current) {
+        if (selectedBucket && !uploadingRef.current && !isDownloadActiveSync() && fileInputRef.current) {
           fileInputRef.current.click();
         }
       }
@@ -556,12 +669,24 @@ export default function App() {
     );
   }, [selectedBucket, currentPath]);
 
-  // Upload flow: check connectivity first (fail fast), then auto-rename any
-  // files that collide with existing names so the user never accidentally
-  // overwrites data. We silently rename duplicates (e.g. "photo (1).jpg")
-  // rather than prompting, since prompts would be painful for multi-file drops.
+  const handleCancelUpload = useCallback(() => {
+    if (!uploadingRef.current || !uploadAbortRef.current) return;
+    setUploadCancelling(true);
+    uploadAbortRef.current.abort();
+  }, []);
+
+  // Upload flow: check connectivity first (fail fast), auto-rename colliding names,
+  // and send sequential bounded batches so thousands of small files or large files
+  // upload reliably without hitting HTTP timeouts or overwhelming S3.
   const onDrop = useCallback(async (acceptedFiles: File[]) => {
-    if (!selectedBucket || acceptedFiles.length === 0 || uploading) return;
+    const targetBucket = selectedBucket;
+    const targetPath = currentPath;
+    if (!targetBucket || acceptedFiles.length === 0 || uploadingRef.current) return;
+
+    if (isDownloadActiveSync()) {
+      showToastMsg('Cannot upload while a download is in progress', 'error');
+      return;
+    }
 
     // Bail early if offline -- better UX than waiting for a timeout
     if (!networkStatus.isOnline || !networkStatus.isBackendReachable) {
@@ -569,13 +694,26 @@ export default function App() {
       return;
     }
 
-    try {
-      setUploading(true);
-      setUploadProgress(0);
-      setUploadFileLabel(
-        acceptedFiles.length === 1 ? acceptedFiles[0].name : `${acceptedFiles.length} files`
-      );
+    const sessionId = ++uploadSessionRef.current;
+    const controller = new AbortController();
+    const target: UploadTarget = { bucket: targetBucket, prefix: targetPath };
+    uploadAbortRef.current = controller;
+    uploadingRef.current = true;
+    activeUploadTargetRef.current = target;
+    setActiveUploadTarget(target);
 
+    setUploading(true);
+    setUploadProgress(0);
+    setUploadCancelling(false);
+    setUploadFailedCount(0);
+    setUploadDetailText(undefined);
+    setUploadFileLabel(
+      acceptedFiles.length === 1
+        ? acceptedFiles[0].name
+        : `0 / ${acceptedFiles.length.toLocaleString()} files`
+    );
+
+    try {
       // Get existing file names in current folder to check for duplicates
       const existingNames = new Set(
         objects
@@ -583,44 +721,100 @@ export default function App() {
           .map(obj => getFileName(obj.key))
       );
 
-      // Resolve conflicts by generating unique names
+      // Resolve conflicts by generating unique names (O(N))
       const renamedFiles = resolveUploadConflicts(acceptedFiles, existingNames);
-
-      // Check if any files were renamed
       const renamedCount = Array.from(renamedFiles.entries())
-        .filter(([file, newName]) => file.name !== newName).length;
+        .filter(([file, finalName]) => file.name !== finalName).length;
 
-      await api.uploadFiles(selectedBucket, currentPath, acceptedFiles, renamedFiles, (percent) => {
-        setUploadProgress(percent);
+      const summary = await runBatchUpload({
+        files: acceptedFiles,
+        renamedNames: renamedFiles,
+        signal: controller.signal,
+        uploadBatch: (batchFiles, batchRenamed, onBatchProgress, batchSignal) =>
+          api.uploadFiles(targetBucket, targetPath, batchFiles, batchRenamed, onBatchProgress, batchSignal),
+        onProgress: (snapshot) => {
+          if (uploadSessionRef.current !== sessionId) return;
+          setUploadProgress(snapshot.percent);
+          setUploadFileLabel(snapshot.fileLabel);
+          setUploadFailedCount(snapshot.failedFiles);
+          if (snapshot.totalBatches > 1) {
+            setUploadDetailText(
+              snapshot.phase === 'saving'
+                ? `Batch ${snapshot.currentBatch}/${snapshot.totalBatches} · Saving to S3…`
+                : `Batch ${snapshot.currentBatch}/${snapshot.totalBatches}`
+            );
+          } else {
+            setUploadDetailText(snapshot.phase === 'saving' ? 'Saving to S3…' : undefined);
+          }
+        },
       });
-      setUploadProgress(100);
 
-      setTimeout(() => {
+      if (uploadSessionRef.current !== sessionId) return;
+
+      const stillViewingTarget =
+        navigationStateRef.current.bucket === targetBucket &&
+        navigationStateRef.current.path === targetPath;
+
+      if (summary.uploadedCount > 0 && stillViewingTarget) {
+        loadObjects();
+      }
+
+      if (summary.cancelled) {
+        const msg = summary.uploadedCount > 0
+          ? `Upload cancelled (${summary.uploadedCount.toLocaleString()} uploaded)`
+          : 'Upload cancelled';
+        showToastMsg(msg);
+      } else if (summary.fatalError) {
+        const prefix = summary.uploadedCount > 0
+          ? `${summary.uploadedCount.toLocaleString()} uploaded before error: `
+          : '';
+        showToastMsg(`${prefix}${summary.fatalError}`, 'error');
+      } else if (summary.failed.length > 0) {
+        if (summary.uploadedCount > 0) {
+          showToastMsg(
+            `Uploaded ${summary.uploadedCount.toLocaleString()} file${summary.uploadedCount > 1 ? 's' : ''}, ${summary.failed.length.toLocaleString()} failed`,
+            'error'
+          );
+        } else {
+          showToastMsg(summary.failed[0].error || 'Upload failed', 'error');
+        }
+      } else {
+        const msg = renamedCount > 0
+          ? `${summary.uploadedCount.toLocaleString()} file${summary.uploadedCount > 1 ? 's' : ''} uploaded (${renamedCount} renamed)`
+          : `${summary.uploadedCount.toLocaleString()} file${summary.uploadedCount > 1 ? 's' : ''} uploaded`;
+        showToastMsg(msg);
+      }
+    } catch (err: any) {
+      if (uploadSessionRef.current !== sessionId) return;
+      const errorMsg = err?.code === 'NETWORK_ERROR'
+        ? 'Upload failed - connection lost'
+        : err?.code === 'TIMEOUT'
+          ? 'Upload timed out - file may be too large'
+          : err?.message || 'Upload failed';
+      showToastMsg(errorMsg, 'error');
+    } finally {
+      if (uploadAbortRef.current === controller) {
+        uploadAbortRef.current = null;
+      }
+      if (uploadSessionRef.current === sessionId) {
+        uploadingRef.current = false;
+        activeUploadTargetRef.current = null;
+        setActiveUploadTarget(null);
         setUploading(false);
         setUploadProgress(0);
         setUploadFileLabel(undefined);
-        loadObjects();
-        const msg = renamedCount > 0
-          ? `${acceptedFiles.length} file${acceptedFiles.length > 1 ? 's' : ''} uploaded(${renamedCount} renamed)`
-          : `${acceptedFiles.length} file${acceptedFiles.length > 1 ? 's' : ''} uploaded`;
-        showToastMsg(msg);
-      }, 400);
-    } catch (err: any) {
-      setUploadProgress(0);
-      setUploading(false);
-      setUploadFileLabel(undefined);
-
-      // More specific error messages
-      const errorMsg = err.code === 'NETWORK_ERROR'
-        ? 'Upload failed - connection lost'
-        : err.code === 'TIMEOUT'
-          ? 'Upload timed out - file may be too large'
-          : 'Upload failed';
-      showToastMsg(errorMsg, 'error');
+        setUploadDetailText(undefined);
+        setUploadFailedCount(0);
+        setUploadCancelling(false);
+      }
     }
-  }, [selectedBucket, currentPath, loadObjects, objects, networkStatus.isOnline, networkStatus.isBackendReachable, uploading]);
+  }, [selectedBucket, currentPath, loadObjects, objects, networkStatus.isOnline, networkStatus.isBackendReachable, isDownloadActiveSync]);
 
-  const { getRootProps, getInputProps, isDragActive } = useDropzone({ onDrop, noClick: true });
+  const { getRootProps, getInputProps, isDragActive } = useDropzone({
+    onDrop,
+    noClick: true,
+    disabled: isTransferActive,
+  });
 
   const handleCreateBucket = async () => {
     const name = normalizeBucketName(newName);
@@ -660,6 +854,11 @@ export default function App() {
   };
 
   const handleDeleteBucket = async (name: string) => {
+    if (isBucketLockedByUpload(name, activeUploadTargetRef.current)) {
+      showToastMsg('Cannot delete bucket while an upload to it is in progress', 'error');
+      return;
+    }
+
     // Same optimistic pattern: remove from UI now, rollback if the API rejects
     const previousBuckets = buckets;
     setBuckets(prev => prev.filter(b => b.name !== name));
@@ -690,24 +889,37 @@ export default function App() {
     setCurrentPath(parts.length ? parts.join('/') + '/' : '');
   };
 
-  const handleDownload = (obj: S3Object) => {
+  const handleDownload = useCallback((obj: S3Object) => {
     if (!selectedBucket) return;
+    if (uploadingRef.current) {
+      showToastMsg('Cannot download while an upload is in progress', 'error');
+      return;
+    }
+    if (desktopDownloadsApi) {
+      armDownloadPending();
+    }
     triggerDownload(api.getProxyUrl(selectedBucket, obj.key, true), getFileName(obj.key));
-  };
+  }, [selectedBucket, desktopDownloadsApi, armDownloadPending]);
 
   // Zip download: the server expands folders and mints a one-shot token, then the
   // browser fetches the archive as a native download -- it streams straight to
   // disk with progress in the browser's own download UI, never buffered in memory.
   const handleDownloadZip = useCallback(async (items: S3Object[]) => {
-    if (!selectedBucket || items.length === 0 || preparingZip) return;
+    if (!selectedBucket || items.length === 0 || preparingZipRef.current) return;
+
+    if (uploadingRef.current) {
+      showToastMsg('Cannot download while an upload is in progress', 'error');
+      return;
+    }
 
     if (!networkStatus.isOnline || !networkStatus.isBackendReachable) {
       showToastMsg('Cannot download - check your connection', 'error');
       return;
     }
 
+    preparingZipRef.current = true;
+    setPreparingZip(true);
     try {
-      setPreparingZip(true);
       // Archive paths are relative to the folder being browsed. A single folder is
       // rooted at its parent instead so it unpacks as "<name>/...", and search
       // results (which can come from anywhere) keep their full bucket paths.
@@ -718,14 +930,18 @@ export default function App() {
         prefix,
         items.map(obj => ({ key: obj.key, isFolder: obj.isFolder }))
       );
+      if (desktopDownloadsApi) {
+        armDownloadPending();
+      }
       triggerDownload(api.getZipUrl(selectedBucket, token), filename);
       showToastMsg(`Downloading ${filename} (${fileCount} file${fileCount !== 1 ? 's' : ''})`);
     } catch (err: any) {
       showToastMsg(err.message || 'Failed to prepare download', 'error');
     } finally {
+      preparingZipRef.current = false;
       setPreparingZip(false);
     }
-  }, [selectedBucket, currentPath, searchResults, preparingZip, networkStatus.isOnline, networkStatus.isBackendReachable]);
+  }, [selectedBucket, currentPath, searchResults, networkStatus.isOnline, networkStatus.isBackendReachable, desktopDownloadsApi, armDownloadPending]);
 
   // "Download this folder" from the command palette
   const handleDownloadCurrentFolder = useCallback(() => {
@@ -785,7 +1001,11 @@ export default function App() {
   const handleBatchDelete = async () => {
     if (selectedKeys.size === 0 || !selectedBucket) return;
 
-    const objectsToDelete = objects.filter(obj => selectedKeys.has(obj.key));
+    const objectsToDelete = sourceObjects.filter(obj => selectedKeys.has(obj.key));
+    if (hasAnyLockedObject(selectedBucket, objectsToDelete, activeUploadTargetRef.current)) {
+      showToastMsg('Cannot delete folder while an upload to it is in progress', 'error');
+      return;
+    }
     const keysToDelete = new Set(selectedKeys);
 
     // Optimistic update
@@ -893,6 +1113,13 @@ export default function App() {
   const handleRename = async () => {
     if (!showRename || !newName.trim() || !selectedBucket) return;
 
+    if (isObjectLockedByUpload(selectedBucket, showRename.key, showRename.isFolder, activeUploadTargetRef.current)) {
+      showToastMsg('Cannot rename folder while an upload to it is in progress', 'error');
+      setShowRename(null);
+      setNewName('');
+      return;
+    }
+
     // Get existing names (excluding the item being renamed)
     const existingNames = new Set(
       objects
@@ -955,6 +1182,12 @@ export default function App() {
   const handleDelete = async () => {
     if (!showDelete || !selectedBucket) return;
 
+    if (isObjectLockedByUpload(selectedBucket, showDelete.key, showDelete.isFolder, activeUploadTargetRef.current)) {
+      showToastMsg('Cannot delete folder while an upload to it is in progress', 'error');
+      setShowDelete(null);
+      return;
+    }
+
     // Optimistic update - remove object immediately
     const deletedObject = showDelete;
     const previousObjects = objects;
@@ -972,6 +1205,7 @@ export default function App() {
   };
 
   const handleConnectionChange = () => {
+    abortActiveUpload();
     // Reset state when switching connections
     setSelectedBucket(null);
     setCurrentPath('');
@@ -983,13 +1217,17 @@ export default function App() {
   };
 
   const handleSwitchConnection = useCallback(async (id: number) => {
+    if (uploadingRef.current || isDownloadActiveSync()) {
+      showToastMsg('Cannot switch connections while an upload or download is in progress', 'error');
+      return;
+    }
     try {
       await api.activateConnection(id);
       handleConnectionChange();
     } catch (err: any) {
       showToastMsg(err.message || 'Failed to switch connection', 'error');
     }
-  }, []);
+  }, [isDownloadActiveSync]);
 
   useEffect(() => {
     setInspectedObject(null);
@@ -1062,7 +1300,7 @@ export default function App() {
     } else {
       handleDownload(obj);
     }
-  }, [handleNavigate]);
+  }, [handleNavigate, handleDownload]);
 
   // Keyboard navigation for file table (ArrowUp/Down, Enter, Backspace, F2, Delete, Escape, Ctrl/Cmd+A)
   useEffect(() => {
@@ -1139,6 +1377,10 @@ export default function App() {
         handleRowDoubleClick(inspectedObject);
       } else if (e.key === 'F2') {
         e.preventDefault();
+        if (isObjectLockedByUpload(selectedBucket, inspectedObject.key, inspectedObject.isFolder, activeUploadTargetRef.current)) {
+          showToastMsg('Cannot rename folder while an upload to it is in progress', 'error');
+          return;
+        }
         setNewName(getFileName(inspectedObject.key));
         setShowRename(inspectedObject);
       } else if (e.key === 'Delete') {
@@ -1148,8 +1390,18 @@ export default function App() {
         } else if (selectedKeys.size === 1) {
           const onlyKey = Array.from(selectedKeys)[0];
           const target = displayObjects.find(o => o.key === onlyKey);
-          if (target) setShowDelete(target);
+          if (target) {
+            if (isObjectLockedByUpload(selectedBucket, target.key, target.isFolder, activeUploadTargetRef.current)) {
+              showToastMsg('Cannot delete folder while an upload to it is in progress', 'error');
+              return;
+            }
+            setShowDelete(target);
+          }
         } else {
+          if (isObjectLockedByUpload(selectedBucket, inspectedObject.key, inspectedObject.isFolder, activeUploadTargetRef.current)) {
+            showToastMsg('Cannot delete folder while an upload to it is in progress', 'error');
+            return;
+          }
           setShowDelete(inspectedObject);
         }
       }
@@ -1227,6 +1479,15 @@ export default function App() {
 
   // Authenticated - show app
   const fileTableResetKey = `${selectedBucket ?? ''}\0${currentPath}\0${searchResults !== null ? `s:${searchQuery}` : 'b'}\0${sortField}\0${sortDirection}`;
+  const inspectedLockedByUpload = Boolean(
+    selectedBucket &&
+    inspectedObject &&
+    isObjectLockedByUpload(selectedBucket, inspectedObject.key, inspectedObject.isFolder, activeUploadTarget)
+  );
+  const selectionLockedByUpload = Boolean(
+    selectedBucket &&
+    hasAnyLockedObject(selectedBucket, selectedObjects, activeUploadTarget)
+  );
 
   return (
     <div className="h-screen flex bg-background overflow-hidden">
@@ -1248,12 +1509,21 @@ export default function App() {
         connections={connections}
         activeConnection={activeConnection}
         onSwitchConnection={handleSwitchConnection}
+        connectionSwitchDisabled={isTransferActive}
+        connectionSwitchDisabledReason="Cannot switch connections while an upload or download is in progress"
+        lockedBucket={activeUploadTarget?.bucket ?? null}
         pinnedBucket={activeConnection?.bucket ?? undefined}
         theme={theme}
         onToggleTheme={toggleTheme}
         onBucketSelect={(name) => { setSelectedBucket(name); setCurrentPath(''); setSidebarOpen(false); setSearchQuery(''); }}
         onNewBucket={() => { setNewName(''); setShowNewBucket(true); }}
-        onDeleteBucket={(name) => setShowDeleteBucket(name)}
+        onDeleteBucket={(name) => {
+          if (isBucketLockedByUpload(name, activeUploadTargetRef.current)) {
+            showToastMsg('Cannot delete bucket while an upload to it is in progress', 'error');
+            return;
+          }
+          setShowDeleteBucket(name);
+        }}
         onCloseSidebar={() => setSidebarOpen(false)}
         onNavigateHome={() => { setSelectedBucket(null); setCurrentPath(''); setSidebarOpen(false); setSearchQuery(''); }}
         onOpenConnections={() => setShowConnectionManager(true)}
@@ -1269,7 +1539,16 @@ export default function App() {
           selectedBucket={selectedBucket}
           currentPath={currentPath}
           loading={loading}
-          busy={loading || searching || loadingMore || loadingAll || countingFolder}
+          busy={loading || searching || loadingMore || loadingAll || countingFolder || uploading || isDownloading}
+          uploading={uploading}
+          uploadDisabled={isDownloading}
+          uploadDisabledReason={
+            isDownloading
+              ? 'Upload disabled while a download is in progress'
+              : uploading
+                ? 'Upload already in progress'
+                : undefined
+          }
           onOpenSidebar={() => setSidebarOpen(true)}
           onGoBack={handleGoBack}
           onNavigateToRoot={() => setCurrentPath('')}
@@ -1281,7 +1560,53 @@ export default function App() {
         />
 
         <ErrorBanner error={error} onDismiss={() => setError(null)} />
-        <UploadProgress uploading={uploading} progress={uploadProgress} fileLabel={uploadFileLabel} />
+        <UploadProgress
+          uploading={uploading}
+          progress={uploadProgress}
+          fileLabel={uploadFileLabel}
+          detailText={uploadDetailText}
+          failedCount={uploadFailedCount}
+          cancelling={uploadCancelling}
+          onCancel={handleCancelUpload}
+        />
+        {desktopDownloads.activeCount > 0 && (
+          <div
+            className="px-4 py-2 border-b border-border bg-background-secondary flex items-center justify-between gap-3 text-xs animate-fadeInDown"
+            role="status"
+            aria-live="polite"
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <Spinner className="w-3.5 h-3.5 text-accent-purple flex-shrink-0" label="Downloading" />
+              <span className="font-medium truncate">
+                {desktopDownloads.activeCount === 1
+                  ? `Downloading ${desktopDownloads.items[0]?.filename || 'file'}…`
+                  : `Downloading ${desktopDownloads.activeCount} files…`}
+              </span>
+              <span className="text-foreground-muted tabular-nums flex-shrink-0">
+                {(() => {
+                  const received = desktopDownloads.items.reduce((sum, item) => sum + item.receivedBytes, 0);
+                  const knownTotal = desktopDownloads.items.every(item => item.totalBytes > 0)
+                    ? desktopDownloads.items.reduce((sum, item) => sum + item.totalBytes, 0)
+                    : 0;
+                  if (knownTotal > 0) {
+                    const pct = Math.min(100, Math.round((received / knownTotal) * 100));
+                    return `${formatBytes(received)} / ${formatBytes(knownTotal)} (${pct}%)`;
+                  }
+                  return formatBytes(received);
+                })()}
+              </span>
+            </div>
+            {desktopDownloadsApi && (
+              <button
+                type="button"
+                onClick={() => desktopDownloadsApi.cancelAll().catch(() => {})}
+                className="btn btn-ghost text-xs px-2 py-1 text-accent-red hover:bg-accent-red/10 flex-shrink-0"
+              >
+                Cancel
+              </button>
+            )}
+          </div>
+        )}
         <DropOverlay isDragActive={isDragActive} />
 
         {/* Dedicated Object Search Toolbar (scoped to active breadcrumb path) */}
@@ -1477,14 +1802,37 @@ export default function App() {
               bucket={selectedBucket}
               object={inspectedObject}
               showOpenContainingFolder={searchResults !== null}
+              downloadDisabled={uploading || preparingZip}
+              downloadDisabledReason={
+                uploading
+                  ? 'Download disabled while an upload is in progress'
+                  : preparingZip
+                    ? 'Preparing download…'
+                    : undefined
+              }
+              mutationDisabled={inspectedLockedByUpload}
+              mutationDisabledReason="Cannot rename or delete folder while an upload to it is in progress"
               onClose={() => setInspectedObject(null)}
               onOpenFolder={handleNavigate}
               onOpenContainingFolder={handleNavigateToFolder}
               onPreview={(obj) => setPreviewObject(obj)}
               onDownload={handleDownload}
               onDownloadZip={(obj) => handleDownloadZip([obj])}
-              onRename={(obj) => { setNewName(getFileName(obj.key)); setShowRename(obj); }}
-              onDelete={(obj) => setShowDelete(obj)}
+              onRename={(obj) => {
+                if (isObjectLockedByUpload(selectedBucket, obj.key, obj.isFolder, activeUploadTargetRef.current)) {
+                  showToastMsg('Cannot rename folder while an upload to it is in progress', 'error');
+                  return;
+                }
+                setNewName(getFileName(obj.key));
+                setShowRename(obj);
+              }}
+              onDelete={(obj) => {
+                if (isObjectLockedByUpload(selectedBucket, obj.key, obj.isFolder, activeUploadTargetRef.current)) {
+                  showToastMsg('Cannot delete folder while an upload to it is in progress', 'error');
+                  return;
+                }
+                setShowDelete(obj);
+              }}
             />
           )}
         </div>
@@ -1575,6 +1923,7 @@ export default function App() {
           isOpen={showConnectionManager}
           onClose={() => setShowConnectionManager(false)}
           onConnectionChange={handleConnectionChange}
+          transferActive={isTransferActive}
         />
 
         {desktopUpdater && (
@@ -1596,6 +1945,9 @@ export default function App() {
           selectedBucket={selectedBucket}
           currentPath={currentPath}
           canCreateBucket={!activeConnection?.bucket}
+          canUpload={!isTransferActive}
+          canDownloadFolder={!uploading && !preparingZip}
+          canSwitchConnections={!isTransferActive}
           onClose={() => setShowCommandPalette(false)}
           onSelectBucket={(name) => { setSelectedBucket(name); setCurrentPath(''); setSearchQuery(''); }}
           onNavigateToRoot={() => setCurrentPath('')}
@@ -1614,6 +1966,8 @@ export default function App() {
           bucket={selectedBucket || ''}
           onClose={() => setPreviewObject(null)}
           onDownload={handleDownload}
+          downloadDisabled={uploading}
+          downloadDisabledReason="Download disabled while an upload is in progress"
         />
 
         {/* Batch preview (from selection bar) */}
@@ -1623,6 +1977,8 @@ export default function App() {
             bucket={selectedBucket || ''}
             onClose={() => setBatchPreviewObjects([])}
             onDownload={handleDownload}
+            downloadDisabled={uploading}
+            downloadDisabledReason="Download disabled while an upload is in progress"
             objects={batchPreviewObjects}
             startIndex={batchPreviewStartIndex}
           />
@@ -1631,14 +1987,16 @@ export default function App() {
       </Suspense>
 
       <input
-        key={uploadProgress}
         ref={fileInputRef}
         type="file"
         multiple
+        disabled={isTransferActive}
         className="hidden"
         onChange={(e) => {
-          if (e.target.files) {
-            onDrop(Array.from(e.target.files));
+          if (e.target.files && e.target.files.length > 0) {
+            const selectedFiles = Array.from(e.target.files);
+            e.target.value = '';
+            onDrop(selectedFiles);
           }
         }}
       />
@@ -1662,6 +2020,10 @@ export default function App() {
         previewableCount={previewableSelectedCount}
         downloadMode={batchDownloadMode}
         downloading={preparingZip}
+        downloadDisabled={uploading}
+        downloadDisabledReason="Download disabled while an upload is in progress"
+        deleteDisabled={selectionLockedByUpload}
+        deleteDisabledReason="Cannot delete folder while an upload to it is in progress"
         onClearSelection={clearSelection}
         onDeleteSelected={handleBatchDelete}
         onPreviewSelected={handleBatchPreview}

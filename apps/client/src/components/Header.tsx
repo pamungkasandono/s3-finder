@@ -6,6 +6,9 @@ interface HeaderProps {
     currentPath: string;
     loading: boolean;
     busy?: boolean;
+    uploading?: boolean;
+    uploadDisabled?: boolean;
+    uploadDisabledReason?: string;
     onOpenSidebar: () => void;
     onGoBack: () => void;
     onNavigateToRoot: () => void;
@@ -21,6 +24,9 @@ export function Header({
     currentPath,
     loading,
     busy,
+    uploading = false,
+    uploadDisabled = false,
+    uploadDisabledReason,
     onOpenSidebar,
     onGoBack,
     onNavigateToRoot,
@@ -164,16 +170,33 @@ export function Header({
                             <span className="hidden md:inline text-xs font-medium">New Folder</span>
                         </button>
 
-                        <label className="btn btn-primary cursor-pointer h-8 px-2.5 rounded-md flex items-center gap-1.5 select-none" role="button" aria-label="Upload files">
+                        <label
+                            className={`btn btn-primary h-8 px-2.5 rounded-md flex items-center gap-1.5 select-none ${uploading || uploadDisabled ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}`}
+                            role="button"
+                            aria-label="Upload files"
+                            aria-disabled={uploading || uploadDisabled}
+                            title={uploading || uploadDisabled ? uploadDisabledReason : undefined}
+                        >
                             <Upload className="w-4 h-4" aria-hidden="true" />
                             <span className="hidden sm:inline text-xs font-medium pointer-events-none">Upload</span>
                             <input
                                 type="file"
                                 multiple
+                                disabled={uploading || uploadDisabled}
                                 accept="*/*"
                                 capture={undefined}
                                 className="sr-only"
-                                onChange={e => e.target.files && onUpload(Array.from(e.target.files))}
+                                onChange={e => {
+                                    if (uploading || uploadDisabled) {
+                                        e.target.value = '';
+                                        return;
+                                    }
+                                    if (e.target.files && e.target.files.length > 0) {
+                                        const selectedFiles = Array.from(e.target.files);
+                                        e.target.value = '';
+                                        onUpload(selectedFiles);
+                                    }
+                                }}
                                 aria-label="Select files to upload"
                             />
                         </label>

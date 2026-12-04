@@ -20,6 +20,9 @@ interface CommandPaletteProps {
   currentPath: string;
   // Single-bucket (pinned) connections can't create buckets -- mirrors the sidebar's "+"
   canCreateBucket?: boolean;
+  canUpload?: boolean;
+  canDownloadFolder?: boolean;
+  canSwitchConnections?: boolean;
   onClose: () => void;
   onSelectBucket: (name: string) => void;
   onNavigateToRoot: () => void;
@@ -38,6 +41,9 @@ export function CommandPalette({
   selectedBucket,
   currentPath,
   canCreateBucket = true,
+  canUpload = true,
+  canDownloadFolder = true,
+  canSwitchConnections = true,
   onClose,
   onSelectBucket,
   onNavigateToRoot,
@@ -96,16 +102,18 @@ export function CommandPalette({
         icon: FolderPlus,
         onSelect: () => { onNewFolder(); onClose(); },
       });
-      items.push({
-        id: 'upload',
-        label: 'Upload Files',
-        category: 'actions',
-        icon: Upload,
-        onSelect: () => { onUpload(); onClose(); },
-      });
+      if (canUpload) {
+        items.push({
+          id: 'upload',
+          label: 'Upload Files',
+          category: 'actions',
+          icon: Upload,
+          onSelect: () => { onUpload(); onClose(); },
+        });
+      }
     }
 
-    if (currentPath) {
+    if (currentPath && canDownloadFolder) {
       items.push({
         id: 'download-folder',
         label: 'Download Folder as .zip',
@@ -125,13 +133,15 @@ export function CommandPalette({
       });
     }
 
-    items.push({
-      id: 'connections',
-      label: 'Connection Manager',
-      category: 'connections',
-      icon: Settings,
-      onSelect: () => { onOpenConnections(); onClose(); },
-    });
+    if (canSwitchConnections) {
+      items.push({
+        id: 'connections',
+        label: 'Connection Manager',
+        category: 'connections',
+        icon: Settings,
+        onSelect: () => { onOpenConnections(); onClose(); },
+      });
+    }
 
     buckets.forEach(bucket => {
       items.push({
@@ -144,7 +154,7 @@ export function CommandPalette({
     });
 
     return items;
-  }, [buckets, selectedBucket, currentPath, canCreateBucket, onGoBack, onNavigateToRoot, onRefresh, onNewFolder, onUpload, onDownloadFolder, onOpenConnections, onNewBucket, onSelectBucket, onClose]);
+  }, [buckets, selectedBucket, currentPath, canCreateBucket, canUpload, canDownloadFolder, canSwitchConnections, onGoBack, onNavigateToRoot, onRefresh, onNewFolder, onUpload, onDownloadFolder, onOpenConnections, onNewBucket, onSelectBucket, onClose]);
 
   const filteredActions = useMemo(() => {
     if (!query.trim()) return actions;

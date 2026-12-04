@@ -2,30 +2,7 @@
  * Utility functions for generating unique file/folder names
  */
 
-/**
- * Generate a unique name by appending (1), (2), etc. if the name already exists
- * @param baseName - The original name (e.g., "photo.jpg" or "folder")
- * @param existingNames - Set of names that already exist (case-insensitive comparison)
- * @param isFolder - Whether this is a folder (affects how extension is handled)
- * @returns A unique name
- */
-export function generateUniqueName(
-    baseName: string,
-    existingNames: Set<string>,
-    isFolder: boolean = false
-): string {
-    // S3 keys are technically case-sensitive, but users don't expect "Photo.jpg"
-    // and "photo.jpg" to coexist in the same folder, so we compare case-insensitively.
-    const existingNamesLower = new Set(
-        Array.from(existingNames).map(n => n.toLowerCase())
-    );
-
-    // If name doesn't exist, return as-is
-    if (!existingNamesLower.has(baseName.toLowerCase())) {
-        return baseName;
-    }
-
-    // Split name and extension (for files)
+function splitBaseAndExt(baseName: string, isFolder: boolean): { nameWithoutExt: string; ext: string } {
     let nameWithoutExt: string;
     let ext: string;
 
@@ -50,37 +27,78 @@ export function generateUniqueName(
         nameWithoutExt = suffixMatch[1].trim();
     }
 
-    // Find the next available number
-    let counter = 1;
+    return { nameWithoutExt, ext };
+}
+
+function generateUniqueNameFromLowerSet(
+    baseName: string,
+    existingNamesLower: Set<string>,
+    isFolder: boolean = false,
+    stemCounters?: Map<string, number>
+): string {
+    if (!existingNamesLower.has(baseName.toLowerCase())) {
+        return baseName;
+    }
+
+    const { nameWithoutExt, ext } = splitBaseAndExt(baseName, isFolder);
+    const stemKey = `${nameWithoutExt.toLowerCase()}\0${ext.toLowerCase()}`;
+    const startCounter = stemCounters?.get(stemKey) ?? 1;
+    const maxCounter = startCounter + existingNamesLower.size + 2;
+
+    let counter = startCounter;
     let newName: string;
 
     do {
         newName = `${nameWithoutExt} (${counter})${ext}`;
         counter++;
-    } while (existingNamesLower.has(newName.toLowerCase()) && counter < 1000);
+    } while (existingNamesLower.has(newName.toLowerCase()) && counter < maxCounter);
 
+    stemCounters?.set(stemKey, counter);
     return newName;
 }
 
 /**
- * Process a list of files to upload, generating unique names for duplicates
+ * Generate a unique name by appending (1), (2), etc. if the name already exists
+ * @param baseName - The original name (e.g., "photo.jpg" or "folder")
+ * @param existingNames - Set of names that already exist (case-insensitive comparison)
+ * @param isFolder - Whether this is a folder (affects how extension is handled)
+ * @returns A unique name
+ */
+export function generateUniqueName(
+    baseName: string,
+    existingNames: Set<string>,
+    isFolder: boolean = false
+): string {
+    // S3 keys are technically case-sensitive, but users don't expect "Photo.jpg"
+    // and "photo.jpg" to coexist in the same folder, so we compare case-insensitively.
+    const existingNamesLower = new Set(
+        Array.from(existingNames).map(n => n.toLowerCase())
+    );
+    return generateUniqueNameFromLowerSet(baseName, existingNamesLower, isFolder);
+}
+
+/**
+ * Process a list of files to upload, generating unique names for duplicates in O(N) time.
  * @param files - Array of files to upload
  * @param existingNames - Set of names that already exist in the current folder
  * @returns Map of original file to new unique name
  */
-export function resolveUploadConflicts(
-    files: File[],
+export function resolveUploadConflicts<T extends { name: string }>(
+    files: ReadonlyArray<T>,
     existingNames: Set<string>
-): Map<File, string> {
-    const result = new Map<File, string>();
+): Map<T, string> {
+    const result = new Map<T, string>();
     // Tracks names we've already assigned in *this* batch. Without this, uploading
     // three copies of "photo.jpg" at once would all resolve to "photo (1).jpg".
-    const usedNames = new Set(existingNames);
+    const usedNamesLower = new Set(
+        Array.from(existingNames).map(n => n.toLowerCase())
+    );
+    const stemCounters = new Map<string, number>();
 
     for (const file of files) {
-        const uniqueName = generateUniqueName(file.name, usedNames, false);
+        const uniqueName = generateUniqueNameFromLowerSet(file.name, usedNamesLower, false, stemCounters);
         result.set(file, uniqueName);
-        usedNames.add(uniqueName.toLowerCase());
+        usedNamesLower.add(uniqueName.toLowerCase());
     }
 
     return result;

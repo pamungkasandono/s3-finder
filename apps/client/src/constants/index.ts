@@ -32,6 +32,13 @@ export const PAGINATION = {
   LOAD_MORE_THRESHOLD: 20,  // Start loading more when within this many items of the end
 } as const;
 
+// Batch Upload Constants
+export const UPLOAD_BATCH = {
+  MAX_FILES_PER_BATCH: 20,
+  MAX_BYTES_PER_BATCH: 25 * 1024 * 1024, // 25 MB per HTTP batch
+  MAX_FILE_SIZE: 500 * 1024 * 1024,      // 500 MB per file (matches server)
+} as const;
+
 // Storage Keys
 export const STORAGE_KEYS = {
   THEME: 's3-finder-theme',
