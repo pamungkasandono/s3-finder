@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.2.8] - 2026-12-08
+
 ### Added
 - **Windows Portable `.zip` Build & Portable Updater Mode**: Added a `zip` distribution target (`S3-Finder-Portable-${version}-win-${arch}.zip`) alongside the existing Windows NSIS installer (`S3-Finder-Setup-${version}.exe`) in `apps/desktop/package.json`, keeping `latest.yml` exclusively for NSIS auto-updates. Added runtime Windows portable detection (`isWindowsPortableInstall`), dedicated `pickWindowsPortableZipAsset` matching, tightened `pickMacZipAsset` filtering to exclude Windows/portable zips, disabled NSIS auto-install hooks in portable mode, and updated `UpdateModal` with a `Portable` badge and `Download Portable .zip` action while preserving `%APPDATA%\S3 Finder\data`.
 
