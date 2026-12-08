@@ -28,6 +28,7 @@ export interface UpdateState {
   downloadUrl?: string;
   changelog: ChangelogEntry[];
   canAutoInstall: boolean;
+  isPortable?: boolean;
   canResume?: boolean;
   statusDetail?: string;
   progress?: UpdateProgress;
@@ -138,7 +139,13 @@ export function pickMacDownloadUrl(assets: ReleaseAsset[]): string | undefined {
 export function pickMacZipAsset(assets: ReleaseAsset[], arch: string = process.arch): ReleaseAsset | undefined {
   const zips = assets.filter((a) => {
     const lower = a.name.toLowerCase();
-    return lower.endsWith('.zip') && !lower.endsWith('.blockmap');
+    return (
+      lower.endsWith('.zip') &&
+      !lower.endsWith('.blockmap') &&
+      !lower.includes('win') &&
+      !lower.includes('portable') &&
+      !lower.includes('linux')
+    );
   });
   if (zips.length === 0) return undefined;
 
@@ -148,6 +155,43 @@ export function pickMacZipAsset(assets: ReleaseAsset[], arch: string = process.a
 
   const macZip = zips.find((a) => a.name.toLowerCase().includes('mac') || a.name.toLowerCase().includes('darwin'));
   return macZip ?? zips[0];
+}
+
+export function pickWindowsPortableZipAsset(assets: ReleaseAsset[], arch: string = process.arch): ReleaseAsset | undefined {
+  const zips = assets.filter((a) => {
+    const lower = a.name.toLowerCase();
+    return (
+      lower.endsWith('.zip') &&
+      !lower.endsWith('.blockmap') &&
+      (lower.includes('win') || lower.includes('portable')) &&
+      !lower.includes('mac') &&
+      !lower.includes('darwin')
+    );
+  });
+  if (zips.length === 0) return undefined;
+
+  const archToken = arch.toLowerCase();
+  const exactArch = zips.find((a) => a.name.toLowerCase().includes(archToken));
+  return exactArch ?? zips[0];
+}
+
+export function isWindowsPortableInstall(opts: {
+  platform: string;
+  isPackaged: boolean;
+  execPath: string;
+  env?: Record<string, string | undefined>;
+  dirEntries?: readonly string[];
+}): boolean {
+  if (opts.platform !== 'win32' || !opts.isPackaged) {
+    return false;
+  }
+  if (opts.env?.PORTABLE_EXECUTABLE_DIR) {
+    return true;
+  }
+  if (!opts.dirEntries) {
+    return false;
+  }
+  return !opts.dirEntries.some((entry) => /^uninstall.*\.exe$/i.test(entry));
 }
 
 export function pickMacManifestAsset(assets: ReleaseAsset[]): ReleaseAsset | undefined {

@@ -95,10 +95,16 @@
     "win": {
       "icon": "build/icon.png",
       "signAndEditExecutable": false,
-      "artifactName": "S3-Finder-Setup-${version}.${ext}",
+      "artifactName": "S3-Finder-Portable-${version}-win-${arch}.${ext}",
       "target": [
         {
           "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "zip",
           "arch": [
             "x64"
           ]
@@ -106,6 +112,7 @@
       ]
     },
     "nsis": {
+      "artifactName": "S3-Finder-Setup-${version}.${ext}",
       "oneClick": false,
       "perMachine": false,
       "allowElevation": false,

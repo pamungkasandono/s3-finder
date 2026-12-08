@@ -63,6 +63,7 @@ export interface DesktopUpdateState {
   downloadUrl?: string;
   changelog: DesktopChangelogEntry[];
   canAutoInstall: boolean;
+  isPortable?: boolean;
   canResume?: boolean;
   statusDetail?: string;
   progress?: DesktopUpdateProgress;

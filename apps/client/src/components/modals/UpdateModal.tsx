@@ -79,6 +79,7 @@ export function UpdateModal({
   const latestVersion = updateState?.latestVersion;
   const changelog = updateState?.changelog ?? [];
   const canAutoInstall = updateState?.canAutoInstall ?? false;
+  const isPortable = Boolean(updateState?.isPortable);
   const canResume = Boolean(updateState?.canResume);
   const statusDetail = updateState?.statusDetail;
   const progress = updateState?.progress;
@@ -96,6 +97,11 @@ export function UpdateModal({
               <span className="text-xs font-mono font-medium text-foreground px-1.5 py-0.5 rounded bg-background-tertiary whitespace-nowrap">
                 v{currentVersion}
               </span>
+              {isPortable && (
+                <span className="text-[11px] font-medium text-foreground-secondary px-1.5 py-0.5 rounded border border-border bg-background-secondary whitespace-nowrap">
+                  Portable
+                </span>
+              )}
               {(status === 'available' || status === 'downloading' || (status === 'error' && latestVersion)) && latestVersion && (
                 <>
                   <span className="text-xs text-foreground-muted" aria-hidden="true">→</span>
@@ -151,7 +157,7 @@ export function UpdateModal({
                   </button>
                   <button onClick={onDownloadUpdate} className="btn btn-primary text-xs h-8 px-3 whitespace-nowrap">
                     <Download className="w-3.5 h-3.5" />
-                    <span>{canAutoInstall ? (canResume ? 'Resume Update' : 'Update Now') : 'Download Installer'}</span>
+                    <span>{canAutoInstall ? (canResume ? 'Resume Update' : 'Update Now') : isPortable ? 'Download Portable .zip' : 'Download Installer'}</span>
                   </button>
                 </>
               )}
@@ -179,7 +185,9 @@ export function UpdateModal({
                 ? canResume
                   ? 'A partial update download was saved. Resume when ready or review release notes below.'
                   : 'Update now or review the release notes below before installing.'
-                : 'Download the latest installer or review the release notes below.'}
+                : isPortable
+                  ? 'Download the latest portable .zip and extract it to update. Your saved connections and vault data are preserved automatically.'
+                  : 'Download the latest installer or review the release notes below.'}
             </p>
           )}
           {status === 'downloading' && (

@@ -7,11 +7,13 @@ import { promisify } from 'util';
 import {
   compareSemver,
   extractChangelogRange,
+  isWindowsPortableInstall,
   parseMacManifest,
   parseSemver,
   pickMacDownloadUrl,
   pickMacManifestAsset,
   pickMacZipAsset,
+  pickWindowsPortableZipAsset,
   resolveMacAppBundlePath,
   type ChangelogEntry,
   type ReleaseAsset,
@@ -63,6 +65,33 @@ let activeWinCancelToken: InstanceType<typeof CancellationToken> | null = null;
 let cachedMacRelease: CachedMacRelease | null = null;
 let stagedMacUpdate: StagedMacUpdate | null = null;
 let installing = false;
+let cachedPortableMode: boolean | null = null;
+
+function isPortableMode(): boolean {
+  if (cachedPortableMode !== null) {
+    return cachedPortableMode;
+  }
+  if (process.platform !== 'win32' || !app.isPackaged) {
+    cachedPortableMode = false;
+    return false;
+  }
+  const execDir = path.dirname(process.execPath);
+  let dirEntries: string[];
+  try {
+    dirEntries = fs.readdirSync(execDir);
+  } catch {
+    const hasDefaultUninstaller = fs.existsSync(path.join(execDir, 'Uninstall S3 Finder.exe'));
+    dirEntries = hasDefaultUninstaller ? ['Uninstall S3 Finder.exe'] : [];
+  }
+  cachedPortableMode = isWindowsPortableInstall({
+    platform: process.platform,
+    isPackaged: app.isPackaged,
+    execPath: process.execPath,
+    env: process.env,
+    dirEntries,
+  });
+  return cachedPortableMode;
+}
 
 function getPendingUpdateDir(): string {
   return path.join(app.getPath('userData'), 'pending-update');
@@ -93,7 +122,7 @@ function getWritableMacBundlePath(): string | null {
 }
 
 const canAutoInstall = (): boolean => {
-  if (!app.isPackaged) return false;
+  if (!app.isPackaged || isPortableMode()) return false;
   if (process.platform !== 'darwin') return true;
   if (!getWritableMacBundlePath()) return false;
   if (cachedMacRelease) {
@@ -107,6 +136,7 @@ let state: UpdateState = {
   currentVersion: app.getVersion(),
   changelog: [],
   canAutoInstall: canAutoInstall(),
+  isPortable: isPortableMode(),
 };
 
 function setState(patch: Partial<UpdateState>): UpdateState {
@@ -115,6 +145,7 @@ function setState(patch: Partial<UpdateState>): UpdateState {
     ...patch,
     currentVersion: app.getVersion(),
     canAutoInstall: canAutoInstall(),
+    isPortable: isPortableMode(),
   };
   const win = getWindowFn();
   if (win && !win.isDestroyed()) {
@@ -339,6 +370,8 @@ export async function checkForUpdates(silent = false): Promise<UpdateState> {
               };
         downloadUrl = pickMacDownloadUrl(release.assets) || release.htmlUrl;
         cleanupPendingUpdateDir({ keepPartForVersion: latestVersion });
+      } else if (isPortableMode()) {
+        downloadUrl = pickWindowsPortableZipAsset(release.assets, process.arch)?.browser_download_url || release.htmlUrl;
       }
 
       if (canAutoInstall() && process.platform !== 'darwin') {
@@ -759,7 +792,7 @@ export function initUpdater(getWindow: () => BrowserWindow | null): void {
   });
 
   autoUpdater.autoDownload = false;
-  autoUpdater.autoInstallOnAppQuit = true;
+  autoUpdater.autoInstallOnAppQuit = !isPortableMode();
 
   autoUpdater.on('download-progress', (progress) => {
     if (activeWinEpoch !== downloadEpoch || state.status !== 'downloading') return;

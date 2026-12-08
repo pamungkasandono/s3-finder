@@ -11,9 +11,11 @@ import {
   downloadFileWithResume,
 } from './resilientDownload.js';
 import {
+  isWindowsPortableInstall,
   parseContentRangeStart,
   parseMacManifest,
   pickMacZipAsset,
+  pickWindowsPortableZipAsset,
   resolveMacAppBundlePath,
 } from './updaterUtils.js';
 
@@ -96,6 +98,87 @@ describe('updaterUtils macOS helpers', () => {
     assert.equal(parseContentRangeStart('bytes 500-400/1000'), null);
     assert.equal(parseContentRangeStart('invalid'), null);
     assert.equal(parseContentRangeStart(null), null);
+  });
+
+  it('excludes Windows portable zips when picking macOS zip assets', () => {
+    const assets = [
+      { name: 'S3-Finder-Portable-0.2.8-win-x64.zip', browser_download_url: 'https://x/win-zip' },
+      { name: 'S3-Finder-Portable-0.2.8-win-x64.zip.blockmap', browser_download_url: 'https://x/win-bm' },
+      { name: 'S3-Finder-0.2.8-arm64.zip', browser_download_url: 'https://x/mac-arm64' },
+    ];
+    assert.equal(pickMacZipAsset(assets, 'x64')?.name, 'S3-Finder-0.2.8-arm64.zip');
+    assert.equal(pickMacZipAsset(assets, 'arm64')?.name, 'S3-Finder-0.2.8-arm64.zip');
+    assert.equal(
+      pickMacZipAsset(
+        [{ name: 'S3-Finder-Portable-0.2.8-win-x64.zip', browser_download_url: 'https://x/win-zip' }],
+        'x64'
+      ),
+      undefined
+    );
+  });
+
+  it('picks Windows portable zip assets and ignores macOS zips and blockmaps', () => {
+    const assets = [
+      { name: 'S3-Finder-0.2.8-arm64.zip', browser_download_url: 'https://x/mac-arm64' },
+      { name: 'S3-Finder-Portable-0.2.8-win-x64.zip.blockmap', browser_download_url: 'https://x/win-bm' },
+      { name: 'S3-Finder-Portable-0.2.8-win-x64.zip', browser_download_url: 'https://x/win-x64' },
+    ];
+    assert.equal(pickWindowsPortableZipAsset(assets, 'x64')?.name, 'S3-Finder-Portable-0.2.8-win-x64.zip');
+    assert.equal(
+      pickWindowsPortableZipAsset(
+        [{ name: 'S3-Finder-0.2.8-arm64.zip', browser_download_url: 'https://x/mac-arm64' }],
+        'x64'
+      ),
+      undefined
+    );
+  });
+
+  it('detects Windows portable mode vs NSIS vs unpackaged / other OSes', () => {
+    assert.equal(
+      isWindowsPortableInstall({
+        platform: 'darwin',
+        isPackaged: true,
+        execPath: '/Applications/S3 Finder.app/Contents/MacOS/S3 Finder',
+        dirEntries: ['S3 Finder'],
+      }),
+      false
+    );
+    assert.equal(
+      isWindowsPortableInstall({
+        platform: 'win32',
+        isPackaged: false,
+        execPath: 'C:\\repo\\node_modules\\electron\\dist\\electron.exe',
+        dirEntries: ['electron.exe'],
+      }),
+      false
+    );
+    assert.equal(
+      isWindowsPortableInstall({
+        platform: 'win32',
+        isPackaged: true,
+        execPath: 'C:\\Users\\dev\\AppData\\Local\\Programs\\s3-finder\\S3 Finder.exe',
+        dirEntries: ['S3 Finder.exe', 'Uninstall S3 Finder.exe'],
+      }),
+      false
+    );
+    assert.equal(
+      isWindowsPortableInstall({
+        platform: 'win32',
+        isPackaged: true,
+        execPath: 'D:\\Tools\\S3-Finder\\S3 Finder.exe',
+        dirEntries: ['S3 Finder.exe', 'resources'],
+      }),
+      true
+    );
+    assert.equal(
+      isWindowsPortableInstall({
+        platform: 'win32',
+        isPackaged: true,
+        execPath: 'C:\\Temp\\S3 Finder.exe',
+        env: { PORTABLE_EXECUTABLE_DIR: 'D:\\Tools' },
+      }),
+      true
+    );
   });
 });
 
